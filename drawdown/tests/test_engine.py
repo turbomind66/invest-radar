@@ -551,5 +551,56 @@ class TestRefreshHelper(unittest.TestCase):
         self.assertEqual(out["nav"], 0)
 
 
+class TestExportGuard(unittest.TestCase):
+    """GitHub Actions 空库导出保护：只有水位推进才覆盖快照。
+
+    runner 的 dd.db 靠 dd.db.gz 种子恢复；若抓取整体失败，水位停在种子日，
+    此时绝不能把 Pages 上更近的快照回退成旧数据。
+    """
+
+    def setUp(self):
+        self.new = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+        self.old = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+        self.out = tempfile.mkdtemp()
+        for p in (self.new, self.old):
+            db.init_db(p)
+        db.upsert_daily("sh000001", [("2026-11-30", 100.0)], self.new)
+        db.upsert_daily("sh000001", [("2026-11-20", 90.0)], self.old)
+
+    def tearDown(self):
+        for p in (self.new, self.old):
+            if os.path.exists(p):
+                os.unlink(p)
+
+    def test_newer_snapshot_overwrites(self):
+        info = api.export_static(self.out, path=self.new)
+        self.assertFalse(info.get("skipped"))
+        with open(os.path.join(self.out, "data.json"), encoding="utf-8") as f:
+            self.assertEqual(api._snapshot_watermark(json.load(f)), "2026-11-30")
+
+    def test_older_snapshot_skipped_and_file_untouched(self):
+        api.export_static(self.out, path=self.new)       # 先写水位 11-30
+        fp = os.path.join(self.out, "data.json")
+        before = open(fp, "rb").read()
+        info = api.export_static(self.out, path=self.old)  # 旧库 11-20
+        self.assertTrue(info.get("skipped"))
+        self.assertEqual(info["reason"], "watermark_not_advanced")
+        self.assertEqual(open(fp, "rb").read(), before, "旧数据不得覆盖已有快照")
+        self.assertIn("recon", os.listdir(self.out), "首次导出的分片仍在")
+
+    def test_no_guard_forces_overwrite(self):
+        api.export_static(self.out, path=self.new)
+        info = api.export_static(self.out, path=self.old, guard=False)
+        self.assertFalse(info.get("skipped"))
+        with open(os.path.join(self.out, "data.json"), encoding="utf-8") as f:
+            self.assertEqual(api._snapshot_watermark(json.load(f)), "2026-11-20")
+
+    def test_watermark_ignores_generated_at(self):
+        # generated_at 每次都变，不能当数据新旧依据
+        p = api.build_payload(ids=["sh000001"], path=self.new)
+        p["generated_at"] = "2099-01-01T00:00:00"
+        self.assertEqual(api._snapshot_watermark(p), "2026-11-30")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

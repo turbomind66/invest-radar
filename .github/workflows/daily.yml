@@ -21,7 +21,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25          # dd 种子解压 + 39 标的增量 + 6 只净值，留足余量
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +49,15 @@ jobs:
 
       - name: 导出 QDII 静态站
         run: python qdii/staticsite.py
+
+      # 回撤全景（dd）：dd.db 不在 git 里，runner 每次都是空库。
+      # updater --export 先靠仓库根的 dd.db.gz 种子恢复全历史，再增量抓当日日线
+      # + 补 6 只 QDII 累计净值，重算后导出 docs/dd/。
+      # 抓取若整体失败 → 水位停在种子日 → api.export_static 的 guard 会跳过覆盖，
+      # Pages 上更近的快照不会被旧数据回退（同 QDII 的 skip-write 保护）。
+      - name: 抓取并导出回撤全景（dd）
+        run: python -m drawdown.updater --export
+        continue-on-error: true
 
       - name: 提交变更
         run: |
@@ -80,5 +89,5 @@ jobs:
             echo "远端已包含相同快照，跳过提交"
             exit 0
           fi
-          git commit -m "data: 更新 ${BJDATE} 汪汪队 + QDII 快照"
+          git commit -m "data: 更新 ${BJDATE} 汪汪队 + QDII + 回撤全景快照"
           git push origin "HEAD:${GITHUB_REF_NAME}"

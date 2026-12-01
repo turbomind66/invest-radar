@@ -151,6 +151,8 @@ if __name__ == "__main__":
     ap.add_argument("--export", action="store_true", help="更新完导出 docs/dd/ 静态快照")
     ap.add_argument("--no-nav", action="store_true", help="跳过 QDII 净值增量")
     ap.add_argument("--out", default="", help="导出目录（默认 docs/dd）")
+    ap.add_argument("--no-guard", action="store_true",
+                    help="关闭「水位推进才覆盖」保护（手工重导/修复用，默认开）")
     _a = ap.parse_args()
 
     db.init_db()
@@ -161,6 +163,10 @@ if __name__ == "__main__":
     if _a.export:
         from . import api as _api
         _out = _a.out or os.path.join(C.ROOT, "docs", "dd")
-        _info = _api.export_static(_out)
-        print("[dd-update] 静态快照：%s/ (data.json %d bytes)"
-              % (_out, _info["bytes"]))
+        _info = _api.export_static(_out, guard=not _a.no_guard)
+        if _info.get("skipped"):
+            print("[dd-update] 静态快照跳过：%s（新 %s / 旧 %s，保留现有）"
+                  % (_info["reason"], _info["new"], _info["old"]))
+        else:
+            print("[dd-update] 静态快照：%s/ (data.json %d bytes)"
+                  % (_out, _info["bytes"]))

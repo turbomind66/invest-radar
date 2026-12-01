@@ -342,14 +342,45 @@ def render_index(payload=None):
     return html.replace("</head>", inject, 1)
 
 
-def export_static(out_dir, path=db.DB_PATH):
+def _snapshot_watermark(payload):
+    """快照水位 = catalog 里所有标的 actual_to 的最大值（ISO 日期可直接字符串比较）。
+
+    None 表示空库。守卫只比「数据截止日」，不看 generated_at——后者每次导出都会变，
+    不能当数据新旧的依据。
+    """
+    dates = [a.get("actual_to") for a in
+             ((payload.get("catalog") or {}).get("assets") or [])]
+    dates = [d for d in dates if d]
+    return max(dates) if dates else None
+
+
+def export_static(out_dir, path=db.DB_PATH, guard=True):
     """导出 docs/dd/（data.json + index.html），与服务端同源口径。
 
     out_dir 为目录（如 docs/dd）。只写 dd 自己的文件，绝不碰 docs/data.json。
+
+    guard=True（默认）：目标目录已有快照时，只有新数据水位 > 旧水位才覆盖。
+    GitHub Actions 是空 runner，dd.db 靠 dd.db.gz 种子恢复；若某天抓取全失败，
+    水位会停在种子日，此时必须保住 Pages 上更近的快照，不能回退。
     """
     import json
     import os
     payload = build_payload(path=path)
+    if guard:
+        old_file = os.path.join(out_dir, "data.json")
+        new_wm = _snapshot_watermark(payload)
+        if os.path.exists(old_file):
+            try:
+                with open(old_file, encoding="utf-8") as f:
+                    old_wm = _snapshot_watermark(json.load(f))
+            except Exception:  # noqa: BLE001  旧快照损坏 → 当作无水位，允许重建
+                old_wm = None
+            if old_wm and (not new_wm or new_wm <= old_wm):
+                print("[dd-export] 水位未推进（新 %s / 旧 %s），跳过导出，保留现有快照"
+                      % (new_wm, old_wm))
+                return {"skipped": True, "reason": "watermark_not_advanced",
+                        "old": old_wm, "new": new_wm,
+                        "bytes": os.path.getsize(old_file)}
     # 静态快照瘦身：区间口径的 w* 列在前端由 staticTable() 按所选起止日现算，
     # 快照里没有窗口概念，存 3 列 × 8595 根日线只会让 data.json 从 4.2MB 涨到 5.7MB。
     _t = payload.get("table") or {}
