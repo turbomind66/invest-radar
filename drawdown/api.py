@@ -341,7 +341,7 @@ def render_index(payload=None):
     tpl = os.path.join(C.BASE, "templates", "index.html")
     with open(tpl, encoding="utf-8") as f:
         html = f.read()
-    version = os.environ.get("DD_STATIC_VERSION", "v2.9.2-nt")
+    version = os.environ.get("DD_STATIC_VERSION", "v2.9.3-nt")
     html = html.replace("__APP_VERSION__", version)
     flag = {"data_base": "", "static": True}
     inject = ("<script>window.__STATIC__=%s;</script>\n"
