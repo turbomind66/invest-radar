@@ -1373,6 +1373,9 @@ function spikeInit(){
     (function(btn){
       btn.onclick = function(){
         SPK.on = true; SPK.thr = spikeClamp(btn.getAttribute("data-thr"));
+        // spikeUpdate 从输入框读阈值：必须先同步写回，否则又被旧值覆盖（快捷按钮点了没反应）
+        var inp = document.getElementById("spkThr");
+        if(inp) inp.value = String(SPK.thr);
         spikeUpdate(true);
       };
     })(bs[i]);

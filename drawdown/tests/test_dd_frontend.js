@@ -116,7 +116,7 @@ const GRAN_BTNS = ['day', 'week', 'month', 'quarter', 'year'].map(g => {
 els.granBar = mkEl('granBar');
 els.granBar._qs = { '.gbtn': GRAN_BTNS };
 
-const EXPORTER = `;global.__T = { renderChart, renderGroups, showEvt, STATE, reconHits, noHitNote, nearestEvt, applyTable, gotoPage, pageCount, setTable: function(t){TABLE=t;}, getTable: function(){return TABLE;}, getRows: function(){return ROWS;}, renderReconstruct, renderReconMany, loadReconstruct, getRECON: function(){return RECON;}, clipPct, reconSeriesOne, reconSeriesMany, unbindChart, getRAW: function(){return RC_RAW;}, getChart: function(){return CHART;}, renderSignals, winSummary, winMap, aggPeriods, periodKey, staticTable, staticSignals, COLS, setPayload: function(p){PAYLOAD=p;}, getCat: function(){return CATALOG;}, setGran: setGran, switchView: switchView, paintGran: paintGran, initRefreshBtn: initRefreshBtn, ddUpdate: ddUpdate, rowPrev: rowPrev, rowChg: rowChg, dayGap: dayGap, prevHigh: prevHigh, spikeRowsDrop: spikeRowsDrop, spikeRowsDepth: spikeRowsDepth, spikeCompute: spikeCompute, spikeClamp: spikeClamp, spikeSummary: spikeSummary, spikeRender: spikeRender, spikeGotoPage: spikeGotoPage, spikeClear: spikeClear, spikeUpdate: spikeUpdate, spikeCachePx: spikeCachePx, getSPK: function(){return SPK;}, setEVT_PTS: function(p){EVT_PTS=p;}, setSeries: function(s){SERIES=s;} };`;
+const EXPORTER = `;global.__T = { renderChart, renderGroups, showEvt, STATE, reconHits, noHitNote, nearestEvt, applyTable, gotoPage, pageCount, setTable: function(t){TABLE=t;}, getTable: function(){return TABLE;}, getRows: function(){return ROWS;}, renderReconstruct, renderReconMany, loadReconstruct, getRECON: function(){return RECON;}, clipPct, reconSeriesOne, reconSeriesMany, unbindChart, getRAW: function(){return RC_RAW;}, getChart: function(){return CHART;}, renderSignals, winSummary, winMap, aggPeriods, periodKey, staticTable, staticSignals, COLS, setPayload: function(p){PAYLOAD=p;}, getCat: function(){return CATALOG;}, setGran: setGran, switchView: switchView, paintGran: paintGran, initRefreshBtn: initRefreshBtn, ddUpdate: ddUpdate, rowPrev: rowPrev, rowChg: rowChg, dayGap: dayGap, prevHigh: prevHigh, spikeRowsDrop: spikeRowsDrop, spikeRowsDepth: spikeRowsDepth, spikeCompute: spikeCompute, spikeClamp: spikeClamp, spikeSummary: spikeSummary, spikeRender: spikeRender, spikeGotoPage: spikeGotoPage, spikeClear: spikeClear, spikeUpdate: spikeUpdate, spikeCachePx: spikeCachePx, spikeInit: spikeInit, getSPK: function(){return SPK;}, setEVT_PTS: function(p){EVT_PTS=p;}, setSeries: function(s){SERIES=s;} };`;
 eval(extractScript(HTML_TEXT) + EXPORTER);
 
 // ---------- 断言 ----------
@@ -843,6 +843,41 @@ function testStaticLocalRefresh(){
      '缩放后像素缓存同步重算（命中测试不用旧坐标）');
   __T.getSPK().on = false; __T.getSPK().rows = []; __T.getSPK().pts = [];
   __T.STATE.dfrom = ''; __T.STATE.ids = ['sh000300', 'sh000001'];
+})();
+
+// ---- 17) 快捷阈值按钮必须真的生效（写回输入框，不能被旧值覆盖）----
+(function testSpikeQuick(){
+  const q = document.getElementById('spkQuick');
+  const btns = [3, 5, 7, 8, 10].map(v => {
+    const b = mkEl('spkThrBtn_' + v);
+    b.setAttribute('data-thr', String(v));
+    return b;
+  });
+  q._qs = { '.gbtn': btns };
+  __T.spikeInit();                       // 带按钮重新绑定（脚本加载时桩件里还没有这些按钮）
+  __T.STATE.ids = ['sh000300']; __T.STATE.dfrom = ''; __T.STATE.dto = ''; __T.STATE.fx = false;
+  __T.setSeries({ series: [{ id: 'sh000300', name: '沪深300',
+    line: [['2020-01-02', 100], ['2020-01-03', 110], ['2020-01-06', 99]],
+    dd: [['2020-01-02', 0], ['2020-01-03', 0], ['2020-01-06', -10]], points: 3 }] });
+  __T.setTable({ id: 'sh000300', name: '沪深300', gran: 'day', window: null, daily: [
+    { date: '2020-01-02', close: 100, prev_close: null, chg_pct: null, dd_pct: 0 },
+    { date: '2020-01-03', close: 110, prev_close: 100, chg_pct: 10, dd_pct: 0 },
+    { date: '2020-01-06', close: 99, prev_close: 110, chg_pct: -10, dd_pct: -10 },
+  ] });
+  document.getElementById('spkThr').value = '5';
+  __T.getSPK().on = false; __T.getSPK().mode = 'drop';
+  btns[3].onclick();                     // 点「8」
+  ok(document.getElementById('spkThr').value === '8' && __T.getSPK().thr === 8,
+     '点快捷 8 后输入框和内部阈值都变成 8（不再被旧值 5 覆盖）');
+  ok(document.getElementById('spkSummary').textContent.indexOf('≥8%') >= 0,
+     '摘要按新阈值 8% 重算');
+  btns[0].onclick();                     // 再点「3」
+  ok(__T.getSPK().thr === 3 && document.getElementById('spkThr').value === '3',
+     '再点快捷 3 同样生效（连续切换不失效）');
+  ok(btns[0].classList.contains('active') && !btns[3].classList.contains('active'),
+     '高亮跟随当前阈值（3 亮、8 灭）');
+  q._qs = { '.gbtn': [] }; __T.spikeInit();
+  __T.getSPK().on = false;
 })();
 
 function finish(){
