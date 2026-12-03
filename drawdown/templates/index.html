@@ -64,6 +64,7 @@
   thead th{background:#f7f8fa;color:var(--sub);font-weight:600;position:sticky;top:0;cursor:pointer}
   thead th:hover{color:var(--accent)}
   .up{color:var(--up)} .down{color:var(--down)}
+  .spk-dim{opacity:.55}   /* ⑤ 跨档行：保留可见但明显置灰，避免误读为真实单日 */
   .tbl-wrap{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px}
   .pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:8px;font-size:12px;color:var(--sub);flex-wrap:wrap}
   .pager .jump{display:inline-flex;align-items:center;gap:4px;color:var(--sub)}
@@ -129,6 +130,7 @@
     <h2>② 走势与回撤 <span class="muted" id="chartHint">拖动下方滑块或滚轮缩放，点标记看大事件</span></h2>
     <div id="chart"><div class="loading">图表载入中…</div></div>
     <div id="evtNote" class="evt-note" style="display:none"></div>
+    <div id="spikeNote" class="evt-note" style="display:none"></div>
   </div>
 
   <div class="card">
@@ -168,6 +170,45 @@
     </div>
   </div>
 
+  <div class="card" id="spikeCard">
+    <h2>⑤ 单日回撤筛查 <span class="muted" id="spikeObj"></span></h2>
+
+    <div class="row" style="margin-bottom:10px;align-items:center">
+      <span class="muted">口径</span>
+      <button id="spkModeDrop" class="primary" type="button">单日跌幅</button>
+      <button id="spkModeDepth" type="button">距高点回撤深度</button>
+      <span class="muted" style="margin-left:10px">阈值 ≥</span>
+      <input id="spkThr" type="number" min="2" max="50" step="0.5" value="5"
+             style="width:72px" inputmode="decimal">
+      <span class="muted">%</span>
+      <span id="spkQuick">
+        <button type="button" class="gbtn" data-thr="3">3</button>
+        <button type="button" class="gbtn" data-thr="5">5</button>
+        <button type="button" class="gbtn" data-thr="7">7</button>
+        <button type="button" class="gbtn" data-thr="8">8</button>
+        <button type="button" class="gbtn" data-thr="10">10</button>
+      </span>
+      <button id="spkApply" class="primary" type="button">应用</button>
+      <button id="spkClear" type="button">清除标注</button>
+    </div>
+
+    <div class="muted" id="spkSummary"></div>
+    <div class="muted" id="spkNote" style="display:none"></div>
+
+    <div class="tbl-wrap">
+      <table id="spkTbl"><thead></thead><tbody></tbody></table>
+    </div>
+    <div class="pager">
+      <span id="spkPageInfo"></span>
+      <button id="spkFirst">首页</button>
+      <button id="spkPrev">上一页</button>
+      <label class="jump">第 <input type="number" id="spkJump" min="1" step="1"> 页</label>
+      <button id="spkJumpGo">跳转</button>
+      <button id="spkNext">下一页</button>
+      <button id="spkLast">末页</button>
+    </div>
+  </div>
+
   <footer class="site-foot">
     <span class="disc">仅作参考 · 不构成投资建议 · 据此操作风险自担</span>
     <span class="src">数据来自公开行情接口 · 历史起点以各标的实际上市/发布日为准</span>
@@ -192,6 +233,22 @@ var RC_RAW = null;               // 还原曲线原始数据（未裁剪），�
 var RC_HINT = null;              // 还原模式的 hint 生成函数（随窗口变化重算文字）
 var RC_T = null;                 // 还原模式缩放重算防抖定时器
 var SER_SEQ = 0, TBL_SEQ = 0;    // 走势/表格请求序号（连点 chip 时防旧响应覆盖新图）
+// ⑤ 单日回撤筛查。阈值下限 2%：1% 时上证历史命中 1519 次、图上糊成一片；
+// 上限 50%、步长 0.5。前高窗口 250 交易日 ≈ 一年，短于 120 退化成年内小高点，
+// 长于 500 又逼近全历史高点（2007 沪指 5877 至今未破 → 整列全是「未收复」）。
+var SPIKE_MIN = 2, SPIKE_MAX = 50, SPIKE_STEP = 0.5, SPIKE_LOOKBACK = 250;
+var SPIKE_COLOR = "#ba7517";
+var SPK = {on:false, mode:"drop", thr:5, rows:[], pts:[], bands:[], dropped:0,
+           px:[], page:0, sort:{k:"", d:-1}};   // px = 像素缓存（mousemove 不再做坐标变换）
+var SPK_PAGE_SIZE = 60;
+var SPK_MOVE_T = 0;              // mousemove 节流（60ms），点击不节流
+var SPK_COLS_DROP = [["date","日期"],["chg","单日跌幅"],["close","当日收盘"],
+  ["prev","前收"],["drop_amt","跌额"],["gap","间隔(天)"],["fill_days","填平(交易日)"],
+  ["rec_days","收复前高(交易日)"],["state","状态"]];
+var SPK_COLS_DEPTH = [["break_date","跌破日"],["break_dd","当日回撤%"],
+  ["break_close","当日收盘"],["break_chg","当日单日跌幅"],["deepest","段内最深%"],
+  ["deepest_date","最深日"],["deepest_close","最深收盘"],["rec_x_days","收复阈值(交易日)"],
+  ["rec_high_days","收复前高(交易日)"],["state","状态"]];
 
 function api(path){
   var base = (window.__STATIC__ && window.__STATIC__.data_base) || "";
@@ -353,8 +410,10 @@ function staticTable(from, to, gran){
   var map = winMap(daily);
   daily = daily.map(function(r){
     var w = map[r.date] || {};
+    // 白名单重建：⑤ 要用的前收/涨跌必须显式透传，否则静态站新字段被静默丢掉。
     return {date: r.date, close: r.close, peak: r.peak, peak_date: r.peak_date,
             dd_pct: r.dd_pct, days_since_peak: r.days_since_peak, state: r.state,
+            prev_close: r.prev_close, chg_pct: r.chg_pct,
             wpeak: w.wpeak, wpeak_date: w.wpeak_date, wdd_pct: w.wdd};
   });
   var win = winSummary(daily);
@@ -518,6 +577,8 @@ function unbindChart(){
   }
   ZR_CLICK = null; ZR_MOVE = null; ZR_LAST = "";
   EVT_PTS = []; EVT_SI = -1;
+  // 只清像素缓存：切还原模式后切回来，⑤ 的 rows/命中结果不该消失（与视口无关）。
+  SPK.px = [];
   if(NORM_T){ clearTimeout(NORM_T); NORM_T = null; }
   if(RC_T){ clearTimeout(RC_T); RC_T = null; }
   RC_RAW = null; RC_HINT = null;
@@ -626,10 +687,32 @@ function bindReconZoom(){
 
 function showEvt(d){
   if(!d) return;
+  if(d.kind === "spike"){ showSpikeNote(d.spk, d.spkMode); return; }
   var el = document.getElementById("evtNote");
   if(!el) return;
   el.innerHTML = '<span class="evt-x" title="关闭">×</span><b>'+(d.name||"事件")+'</b>'
     + '<span class="evt-date">'+(d.evDate||"")+'</span><br>'+(d.evDesc||"");
+  el.style.display = "block";
+  var x = el.querySelector(".evt-x");
+  if(x) x.onclick = function(){ el.style.display = "none"; };
+}
+function showSpikeNote(r, mode){
+  var el = document.getElementById("spikeNote");
+  if(!el || !r) return;
+  var html;
+  if(mode === "depth"){
+    html = '<b>'+r.break_date+'  回撤跌破 '+pct(-SPK.thr)+'</b><br>'
+      + '当日收盘 '+money(r.break_close)+'（'+pct(r.break_dd)+'）· 段内最深 '
+      + pct(r.deepest)+'（'+r.deepest_date+'）<br>'
+      + '收复 '+pct(-SPK.thr)+'：'+(r.rec_x_days == null ? "未收复" : (r.rec_x_days + " 个交易日"))
+      + ' · 收复前高：'+(r.rec_high_days == null ? "未收复" : (r.rec_high_days + " 个交易日"));
+  }else{
+    html = '<b>'+r.date+'  单日 '+fmtPct(r.chg)+'</b><br>'
+      + '当日收盘 '+money(r.close)+' · 前收 '+money(r.prev)+' · 跌额 '+money(r.drop_amt)+'<br>'
+      + '填平 '+(r.fill_days == null ? "未填平（已 "+r.unresolved_days+"）" : (r.fill_days + " 个交易日"))
+      + ' · 收复前高 '+(r.rec_days == null ? "未收复（已 "+r.unresolved_days+"）" : (r.rec_days + " 个交易日"));
+  }
+  el.innerHTML = '<span class="evt-x" title="关闭">×</span>' + html;
   el.style.display = "block";
   var x = el.querySelector(".evt-x");
   if(x) x.onclick = function(){ el.style.display = "none"; };
@@ -717,8 +800,28 @@ function buildLines(s, fromStr){
   // 后续新增的标注点（spikePts）会排在它后面，不能再用「main 最后一个」推导。
   var _evtSi = main.length - 1;
   evtPoints.forEach(function(p){ p.si = _evtSi; });
+
+  // ⑤ 的两个序列无条件追加：ECharts 合并更新要求 series 数量恒定，空数据也占坑。
+  // 只在 TABLE 已切到主标的时才带点，避免切 chip 瞬间把上一只的标注画到新线上。
+  var spikePoints = [];
+  if(SPK.on && TABLE && TABLE.id === STATE.ids[0] && SPK.pts.length){
+    spikePoints = SPK.pts.map(function(p){
+      return {value:p.value, name:p.name, spk:p.spk, spkMode:p.spkMode,
+              kind:"spike", symbol:"circle", symbolSize:8,
+              itemStyle:{color:SPIKE_COLOR}, z:11};
+    });
+  }
+  main.push({id:"spikePts", name:"单日回撤筛查", type:"scatter", data:spikePoints,
+    xAxisIndex:0, yAxisIndex:0, z:11, silent:true, label:{show:false},
+    tooltip:{show:false}});
+  var _spikeSi = main.length - 1;
+  spikePoints.forEach(function(p){ p.si = _spikeSi; });
+  var mk = spikeMarkOption();
+  main.push({id:"spikeMark", name:"spikeMark", type:"line", data:[],
+    xAxisIndex:1, yAxisIndex:1, silent:true, showSymbol:false,
+    markLine:mk.markLine, markArea:mk.markArea});
   return {bases:bases, baseArr:baseArr, rawMap:rawMap, main:main, dd:dd, legend:legend,
-          evtPoints:evtPoints, n:s.series.length, single:single};
+          evtPoints:evtPoints, spikePoints:spikePoints, n:s.series.length, single:single};
 }
 
 // dataZoom 给的是时间戳，用本地时区取日期（toISOString 会因时区差一天）
@@ -748,7 +851,7 @@ function renderChart(s){
   if(!CHART){ el.innerHTML=""; CHART = echarts.init(el); }
   var b = buildLines(s, null);
   META = {n:b.n, raw:b.rawMap, bases:b.baseArr, single:b.single};
-  EVT_PTS = b.evtPoints;
+  EVT_PTS = b.evtPoints.concat(b.spikePoints);
   // 按 name 找，而不是按「main 最后一个」：⑤ 会在大事件之后追加标注 series，
   // 用位置推导会让所有事件图钉的系列索引指错（集体点不动）。
   EVT_SI = b.main.findIndex(function(s){ return s.name === "大事件"; });
@@ -794,6 +897,8 @@ function renderChart(s){
       META = {n:bb.n, raw:bb.rawMap, bases:bb.baseArr, single:bb.single};
       // 合并更新（不 notMerge）→ 保留当前缩放窗口与图例开关
       CHART.setOption({series: bb.main.concat(bb.dd)});
+      EVT_PTS = bb.evtPoints.concat(bb.spikePoints);
+      spikeCachePx();                 // 缩放后像素坐标全变，缓存必须跟着失效重算
       var h = document.getElementById("chartHint");
       if(h) h.textContent = hintText(f, total, bb.single, META.n);
     }, 260);
@@ -811,6 +916,9 @@ function renderChart(s){
     if(ZR_MOVE) zr.off("mousemove", ZR_MOVE);
     ZR_CLICK = function(e){ var hit = nearestEvt(e.offsetX, e.offsetY); if(hit) showEvt(hit); };
     ZR_MOVE = function(e){
+      var now = Date.now ? Date.now() : +new Date();
+      if(now - SPK_MOVE_T < 60) return;
+      SPK_MOVE_T = now;
       var hit = nearestEvt(e.offsetX, e.offsetY);
       var key = hit ? (hit.evDate + "|" + hit.name) : "";
       if(!key){ ZR_LAST = ""; return; }
@@ -819,22 +927,449 @@ function renderChart(s){
     zr.on("click", ZR_CLICK);
     zr.on("mousemove", ZR_MOVE);
   }
+  spikeCachePx();
 }
 
-// 距鼠标最近的图钉（pin 图形以数据点为尖端向上延伸，比较点取图形中部）
+// 距鼠标最近的图钉/标注点。像素坐标在 spikeCachePx() 里预算好：
+// 949 个标注点若在 mousemove 里逐个 convertToPixel，60fps 下每秒 5.7 万次变换会明显掉帧。
 function nearestEvt(x, y){
-  if(!CHART || !EVT_PTS.length || EVT_SI < 0) return null;
-  var best = null, bd = 1e9;
-  for(var i=0;i<EVT_PTS.length;i++){
-    var p = EVT_PTS[i];
-    // 每个点自带 si（⑤ 的标注点与大事件不在同一 series）；旧数据没有 si 时退回 EVT_SI。
+  if(!CHART) return null;
+  if(SPK.px && SPK.px.length){
+    var best = null, bd = 1e9;
+    for(var i=0;i<SPK.px.length;i++){
+      var c = SPK.px[i];
+      var dx = c.x - x, dy = c.y - y;
+      var d = Math.sqrt(dx*dx + dy*dy);
+      if(d < bd){ bd = d; best = c.point; }
+    }
+    return (best && bd <= 16) ? best : null;
+  }
+  // 缓存尚未建立时的兜底（例如图表尚未 setOption）
+  if(!EVT_PTS.length || EVT_SI < 0) return null;
+  var best2 = null, bd2 = 1e9;
+  for(var k=0;k<EVT_PTS.length;k++){
+    var p = EVT_PTS[k];
     var px = CHART.convertToPixel({seriesIndex:(p.si != null ? p.si : EVT_SI)}, p.value);
     if(!px || px.length < 2) continue;
-    var dx = px[0] - x, dy = (px[1] - 7) - y;
-    var d = Math.sqrt(dx*dx + dy*dy);
-    if(d < bd){ bd = d; best = p; }
+    var off = p.kind === "spike" ? 0 : 7;
+    var ddx = px[0] - x, ddy = (px[1] - off) - y;
+    var dd2 = Math.sqrt(ddx*ddx + ddy*ddy);
+    if(dd2 < bd2){ bd2 = dd2; best2 = p; }
   }
-  return (best && bd <= 16) ? best : null;
+  return (best2 && bd2 <= 16) ? best2 : null;
+}
+
+// ---------- ⑤ 单日回撤筛查：纯函数算法 + 图表/表格渲染 ----------
+// 全部只吃 TABLE.daily（未降采样的逐交易日数据）。series.line 经 MAX_POINTS 降采样，
+// 相邻两点可能隔 1~2 个交易日，用它算跌幅会造出 -15% 这种假信号。
+function rowPrev(daily, i){
+  var r = daily[i];
+  if(r.prev_close != null) return Number(r.prev_close);
+  return (i > 0 && daily[i-1].close != null) ? Number(daily[i-1].close) : null;
+}
+function rowChg(daily, i){
+  var r = daily[i];
+  if(r.chg_pct != null) return Number(r.chg_pct);
+  var pc = rowPrev(daily, i);
+  return pc ? (Number(r.close) / pc - 1) * 100 : null;
+}
+function dayGap(d1, d2){
+  if(!d1 || !d2) return null;
+  return Math.round((Date.parse(d2 + "T00:00:00Z") - Date.parse(d1 + "T00:00:00Z")) / 86400000);
+}
+// 事发前 LOOKBACK 个交易日内的最高收盘（不含事件日：事件日往往创阶段新低，含进去会污染前高）
+function prevHigh(daily, i){
+  var lo = Math.max(0, i - SPIKE_LOOKBACK), h = null;
+  for(var k = lo; k < i; k++){
+    var c = Number(daily[k].close);
+    if(!(c > 0)) continue;
+    if(h === null || c > h) h = c;
+  }
+  return h;
+}
+function spikeRowsDrop(daily, thr){
+  var rows = [], dropped = 0;
+  for(var i = 1; i < daily.length; i++){
+    var chg = rowChg(daily, i);
+    if(chg == null || chg > -thr) continue;
+    var gap = dayGap(daily[i-1].date, daily[i].date);
+    // gap > 12 是数据缺档（1992 上证曾缺 145 天），不是真实单日，默认剔除
+    if(gap != null && gap > 12){ dropped++; continue; }
+    var pc = rowPrev(daily, i), cu = Number(daily[i].close);
+    if(!(cu > 0) || !(pc > 0)) continue;
+    var fill = null;
+    for(var j = i + 1; j < daily.length; j++){
+      if(Number(daily[j].close) >= pc){ fill = j - i; break; }
+    }
+    var hi = prevHigh(daily, i), rec = null;
+    if(hi != null){
+      for(var j2 = i + 1; j2 < daily.length; j2++){
+        if(Number(daily[j2].close) >= hi){ rec = j2 - i; break; }
+      }
+    }
+    rows.push({
+      date: daily[i].date, chg: +chg.toFixed(2), close: cu, prev: pc,
+      drop_amt: +(cu - pc).toFixed(4), gap: gap,
+      fill_days: fill, rec_days: rec,
+      unresolved_days: daily.length - 1 - i,
+      state: (fill != null) ? "done" : "open"
+    });
+  }
+  return {rows: rows, dropped: dropped};
+}
+function spikeRowsDepth(daily, thr){
+  var rows = [], bands = [], cur = null;
+  function close(seg, endIdx){
+    seg.rec_x_days = endIdx;
+    // 前高与 A 模式同口径：跌破日前 250 个交易日内的最高收盘
+    var hi = prevHigh(daily, seg._bi);
+    seg.rec_high_days = null;
+    if(hi != null){
+      for(var j = seg._bi + 1; j < daily.length; j++){
+        if(Number(daily[j].close) >= hi){ seg.rec_high_days = j - seg._bi; break; }
+      }
+    }
+    seg.state = (endIdx != null) ? "done" : "open";
+    delete seg._bi;
+    rows.push(seg);
+  }
+  for(var i = 1; i < daily.length; i++){
+    var dd = daily[i].dd_pct;
+    if(dd == null) continue;
+    if(Number(dd) <= -thr){
+      if(!cur){
+        cur = {break_date: daily[i].date, break_dd: +Number(dd).toFixed(2),
+               break_close: Number(daily[i].close),
+               break_chg: rowChg(daily, i),
+               deepest: +Number(dd).toFixed(2), deepest_date: daily[i].date,
+               deepest_close: Number(daily[i].close),
+               rec_x_days: null, rec_high_days: null, _bi: i};
+        bands.push({from: daily[i].date, to: null});
+      }else if(Number(dd) < cur.deepest){
+        cur.deepest = +Number(dd).toFixed(2);
+        cur.deepest_date = daily[i].date;
+        cur.deepest_close = Number(daily[i].close);
+      }
+      if(bands.length) bands[bands.length-1].to = daily[i].date;
+    }else if(cur){
+      close(cur, i - cur._bi);
+      cur = null;
+    }
+  }
+  if(cur) close(cur, null);          // 末尾仍在段内 → 未收复
+  return {rows: rows, bands: bands};
+}
+function spkMedian(arr){
+  if(!arr || !arr.length) return null;
+  var a = arr.slice().sort(function(x, y){ return x - y; });
+  return a[Math.floor(a.length / 2)];   // 与 engine.signal() 一致：偶数取上中位数
+}
+function spikeCompute(daily, mode, thr, name, win){
+  daily = daily || [];
+  if(mode === "depth"){
+    var d = spikeRowsDepth(daily, thr);
+    return {rows:d.rows, bands:d.bands, dropped:0,
+            summary:spikeSummary(d.rows, mode, thr, name, win, false)};
+  }
+  var a = spikeRowsDrop(daily, thr);
+  return {rows:a.rows, bands:[], dropped:a.dropped,
+          summary:spikeSummary(a.rows, mode, thr, name, win, false)};
+}
+function spikeSummary(rows, mode, thr, name, win, clamped){
+  var head = (name || "主标的") + " · "
+    + ((win && win.from) || (rows.length && rows[0].date) || "—") + " ~ "
+    + ((win && win.to) || (rows.length && rows[rows.length-1].date) || "—")
+    + " · ";
+  var tail = clamped ? "（阈值已调整为 " + thr + "%）" : "";
+  if(mode === "depth"){
+    var deepest = null, ddate = "";
+    rows.forEach(function(r){
+      if(deepest == null || r.deepest < deepest){ deepest = r.deepest; ddate = r.deepest_date; }
+    });
+    var open = rows.filter(function(r){ return r.rec_x_days == null; }).length;
+    return head + "回撤深度 ≥" + thr + "% 共 " + rows.length + " 段"
+      + (deepest == null ? "" : " · 段内最深 " + pct(deepest) + "（" + ddate + "）")
+      + " · 未收回 " + open + " 段 · 已收回 " + (rows.length - open) + " 段" + tail;
+  }
+  var fills = [], recs = [], openA = 0;
+  rows.forEach(function(r){
+    if(r.fill_days != null) fills.push(r.fill_days); else openA++;
+    if(r.rec_days != null) recs.push(r.rec_days);
+  });
+  return head + "单日跌幅 ≥" + thr + "% 共 " + rows.length + " 次"
+    + " · 填平中位 " + (spkMedian(fills) == null ? "—" : spkMedian(fills))
+    + " / 最长 " + (fills.length ? Math.max.apply(null, fills) : "—") + " 个交易日"
+    + " · 收复前高中位 " + (spkMedian(recs) == null ? "—" : spkMedian(recs))
+    + " / 最长 " + (recs.length ? Math.max.apply(null, recs) : "—")
+    + " · 未收复 " + openA + " 次"
+    + (SPK.dropped > 0 ? " · 已剔除 " + SPK.dropped + " 处跨档" : "") + tail;
+}
+function spikeClamp(v){
+  var n = Number(v);
+  if(!isFinite(n)) return SPK.thr;      // 非法输入回落到上次有效值
+  return Math.min(SPIKE_MAX, Math.max(SPIKE_MIN, Math.round(n * 100) / 100));
+}
+function spkStore(){
+  try{ return window.localStorage || localStorage; }catch(e){ return null; }
+}
+function spikeMarkOption(){
+  if(!SPK.on || SPK.mode !== "depth") return {markLine:{data:[]}, markArea:{data:[]}};
+  return {
+    markLine:{silent:true, symbol:"none", data:[
+      {yAxis: -SPK.thr, lineStyle:{type:"dashed", color:"#d92b2b", width:1},
+       label:{show:true, formatter:String(-SPK.thr) + "%", position:"insideEndTop"}}
+    ]},
+    markArea:{silent:true, data:(SPK.bands || []).map(function(b){
+      return [{xAxis:b.from}, {xAxis:b.to || b.from}];
+    }), itemStyle:{color:"rgba(186,117,23,0.08)"}}
+  };
+}
+// 图上标注点：A 用事件日收盘，B 用跌破日收盘；叠加模式下换算成与主图一致的累计涨跌%
+function spikeToPoints(daily, mode){
+  var out = [], single = (SERIES && (SERIES.series || []).length === 1);
+  var base = null;
+  if(!single && SERIES){
+    var line = (SERIES.series || []).find(function(x){ return x.id === STATE.ids[0]; });
+    if(line){
+      for(var k = 0; k < line.line.length; k++){
+        if(line.line[k][1] != null){ base = line.line[k][1]; break; }
+      }
+    }
+  }
+  (SPK.rows || []).forEach(function(r){
+    var d = mode === "drop" ? r.date : r.break_date;
+    var c = mode === "drop" ? r.close : r.break_close;
+    if(!d || !(c > 0)) return;
+    var y = single ? c : (base ? +(((c / base) - 1) * 100).toFixed(4) : null);
+    if(y == null) return;
+    out.push({value:[d, y], name:(mode === "drop" ? "单日 " + pct(r.chg) : "跌破 " + pct(r.break_dd)),
+              evDate:d, kind:"spike", spkMode:mode, spk:r});
+  });
+  return out;
+}
+function spikeDraw(){
+  // 还原模式共用同一个 ECharts 实例，往里按 id setOption 会凭空多出标注 series
+  if(!CHART || STATE.fx) return;
+  var mk = spikeMarkOption();
+  var pts = SPK.on ? SPK.pts : [];
+  // 按 id 合并：不重绘整图，保住当前缩放窗口与图例开关
+  CHART.setOption({series:[
+    {id:"spikePts", data:pts.map(function(p){
+      return {value:p.value, name:p.name, spk:p.spk, spkMode:p.spkMode,
+              kind:"spike", evDate:p.evDate, symbol:"circle", symbolSize:8,
+              itemStyle:{color:SPIKE_COLOR}, z:11};
+    })},
+    {id:"spikeMark", markLine:mk.markLine, markArea:mk.markArea}
+  ]});
+}
+function spikeCachePx(){
+  if(!CHART || !CHART.convertToPixel){ SPK.px = []; return; }
+  var out = [];
+  for(var i=0;i<EVT_PTS.length;i++){
+    var p = EVT_PTS[i];
+    if(!p || !p.value) continue;
+    var px = CHART.convertToPixel({seriesIndex:(p.si != null ? p.si : EVT_SI)}, p.value);
+    if(!px || px.length < 2) continue;
+    // pin 的锚点在尖端，比较点取图形中部（上移 7px）；spike 是圆点，直接用中心
+    out.push({x:px[0], y:px[1] - (p.kind === "spike" ? 0 : 7), point:p});
+  }
+  SPK.px = out;
+}
+function spikePageCount(){
+  return Math.max(1, Math.ceil((SPK.rows || []).length / SPK_PAGE_SIZE));
+}
+function spikeCell(r, k, mode){
+  var v = r[k];
+  if(k === "state") return "<td>"+(v === "done" ? (mode === "depth" ? "已收回" : "已修复")
+                                                 : (mode === "depth" ? "进行中" : "未修复"))+"</td>";
+  if(k === "chg" || k === "break_dd" || k === "break_chg")
+    return "<td class='"+cls(v)+"'>"+pct(v)+"</td>";
+  if(k === "deepest") return "<td class='"+cls(v)+"'><b>"+pct(v)+"</b></td>";
+  if(k === "close" || k === "prev" || k === "drop_amt"
+     || k === "break_close" || k === "deepest_close")
+    return "<td>"+money(v)+"</td>";
+  if(k === "fill_days" || k === "rec_days")
+    return "<td>"+(v == null ? (k === "fill_days" ? "未填平（已 "+r.unresolved_days+"）"
+                                                 : "未收复（已 "+r.unresolved_days+"）") : v)+"</td>";
+  if(k === "rec_x_days" || k === "rec_high_days")
+    return "<td>"+(v == null ? "未收复" : v)+"</td>";
+  if(k === "gap" && v != null && v > 12)
+    return "<td class='spk-dim' title='跨档，未计入'>"+v+"</td>";
+  return "<td>"+(v == null ? "—" : v)+"</td>";
+}
+function spikeRenderTable(){
+  var cols = SPK.mode === "depth" ? SPK_COLS_DEPTH : SPK_COLS_DROP;
+  var thead = document.querySelector("#spkTbl thead"), tbody = document.querySelector("#spkTbl tbody");
+  if(!thead || !tbody) return;
+  var key = SPK.sort.k || (SPK.mode === "depth" ? "break_date" : "date");
+  var dir = SPK.sort.d || -1;
+  thead.innerHTML = "<tr>"+cols.map(function(c){
+    return "<th data-k='"+c[0]+"'>"+c[1]+(SPK.sort.k === c[0] ? (dir < 0 ? " ↓" : " ↑") : "")+"</th>";
+  }).join("")+"</tr>";
+  var view = (SPK.rows || []).slice().sort(function(a, b){
+    var av = a[key], bv = b[key];
+    if(av == null && bv == null) return 0;
+    if(av == null) return 1;
+    if(bv == null) return -1;
+    if(typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
+    return String(av).localeCompare(String(bv)) * dir;
+  });
+  var pages = spikePageCount();
+  SPK.page = Math.min(Math.max(SPK.page || 0, 0), pages - 1);
+  var page = view.slice(SPK.page * SPK_PAGE_SIZE, (SPK.page + 1) * SPK_PAGE_SIZE);
+  tbody.innerHTML = page.map(function(r){
+    return "<tr>"+cols.map(function(c){ return spikeCell(r, c[0], SPK.mode); }).join("")+"</tr>";
+  }).join("") || "<tr><td colspan='"+cols.length+"'>所选区间内没有满足条件的交易日，试试调小阈值（最小 2%）</td></tr>";
+  var info = document.getElementById("spkPageInfo");
+  if(info) info.textContent = "第 "+(SPK.page+1)+" 页 / 共 "+pages+" 页（"+view.length+" 行）";
+  var j = document.getElementById("spkJump");
+  if(j){ j.max = String(pages); j.placeholder = String(SPK.page+1); j.value = ""; }
+  [["spkFirst", SPK.page<=0], ["spkPrev", SPK.page<=0],
+   ["spkNext", SPK.page>=pages-1], ["spkLast", SPK.page>=pages-1]].forEach(function(p){
+    var b = document.getElementById(p[0]); if(b) b.disabled = p[1];
+  });
+  var ths = thead.querySelectorAll ? thead.querySelectorAll("th") : [];
+  for(var i=0;i<ths.length;i++){
+    ths[i].onclick = (function(k){
+      return function(){
+        SPK.sort = {k:k, d:(SPK.sort.k === k ? -SPK.sort.d : -1)};
+        SPK.page = 0; spikeRenderTable();
+      };
+    })(cols[i][0]);
+  }
+}
+function spikeRender(clamped){
+  var sum = document.getElementById("spkSummary");
+  if(sum) sum.textContent = spikeSummary(SPK.rows, SPK.mode, SPK.thr,
+    (TABLE && TABLE.name) || "", (TABLE && TABLE.window) || null, !!clamped);
+  var note = document.getElementById("spkNote");
+  if(note){
+    note.style.display = "none";
+    if(SPK.rows.length){
+      note.innerHTML = "已标注 "+SPK.rows.length+(SPK.mode === "depth" ? " 段回撤深度" : " 处单日跌幅")
+        +" ≥"+SPK.thr+"% · <a href=\"#spikeCard\">查看明细 ↓</a>";
+      note.style.display = "block";
+    }
+  }
+  spikeRenderTable();
+}
+function spikePaintControls(){
+  var depth = SPK.mode === "depth";
+  var a = document.getElementById("spkModeDrop"), b = document.getElementById("spkModeDepth");
+  if(a) a.classList.toggle("primary", !depth);
+  if(b) b.classList.toggle("primary", depth);
+  var inp = document.getElementById("spkThr");
+  if(inp) inp.value = String(SPK.thr);
+  var q = document.getElementById("spkQuick");
+  var bs = q && q.querySelectorAll ? q.querySelectorAll(".gbtn") : [];
+  for(var i=0;i<bs.length;i++){
+    bs[i].classList.toggle("active", Number(bs[i].getAttribute("data-thr")) === SPK.thr);
+  }
+}
+function spikeUpdate(scroll){
+  if(!SPK.on) return;
+  var inp = document.getElementById("spkThr");
+  var raw = inp && inp.value !== "" ? inp.value : SPK.thr;
+  var thr = spikeClamp(raw);
+  var clamped = !isFinite(Number(raw)) || Math.abs(thr - Number(raw)) > 1e-9;
+  SPK.thr = thr;
+  var obj = document.getElementById("spikeObj");
+  if(obj) obj.textContent = "对象：" + ((TABLE && TABLE.name) || (STATE.ids[0] || "主标的")) + "（叠加中的第一只）";
+  var st = spkStore();
+  if(st){ try{ st.setItem("dd.spike.mode", SPK.mode); st.setItem("dd.spike.thr", String(thr)); }catch(e){} }
+  spikePaintControls();
+  var sum = document.getElementById("spkSummary"), note = document.getElementById("spkNote");
+  if(!TABLE){
+    if(sum) sum.textContent = "数据载入中…";
+    if(note) note.style.display = "none";
+    return;
+  }
+  if(TABLE.id !== STATE.ids[0]) return;   // 旧标的的 table 还没被新响应替换
+  if(!TABLE.daily || !TABLE.daily.length){
+    if(sum) sum.textContent = (TABLE.name || "该标的") + "暂无日线数据";
+    if(note) note.style.display = "none";
+    SPK.rows = []; SPK.pts = []; SPK.bands = []; SPK.px = [];
+    spikeDraw(); spikeRenderTable();
+    return;
+  }
+  var r = spikeCompute(TABLE.daily, SPK.mode, thr, TABLE.name, TABLE.window);
+  SPK.rows = r.rows; SPK.bands = r.bands; SPK.dropped = r.dropped;
+  SPK.pts = spikeToPoints(TABLE.daily, SPK.mode);
+  SPK.page = 0; SPK.sort = {k:"", d:-1};
+  // 大事件之后才是 spikePts；按失败的 series 索引做像素反查会点不中
+  var si = ((SERIES && SERIES.series) ? SERIES.series.length : 0) + 1;
+  EVT_PTS = EVT_PTS.filter(function(p){ return p.kind !== "spike"; });
+  SPK.pts.forEach(function(p){ p.si = si; EVT_PTS.push(p); });
+  spikeDraw();
+  spikeCachePx();
+  spikeRender(clamped);
+  if(scroll){
+    var card = document.getElementById("spikeCard");
+    if(card && card.scrollIntoView) card.scrollIntoView({behavior:"smooth", block:"start"});
+  }
+}
+function spikeClear(){
+  SPK.on = false; SPK.rows = []; SPK.pts = []; SPK.bands = []; SPK.px = [];
+  SPK.dropped = 0; SPK.page = 0; SPK.sort = {k:"", d:-1};
+  EVT_PTS = EVT_PTS.filter(function(p){ return p.kind !== "spike"; });
+  spikeDraw();
+  var sum = document.getElementById("spkSummary");
+  if(sum) sum.textContent = "";
+  var note = document.getElementById("spikeNote");
+  if(note) note.style.display = "none";
+  spikeRenderTable();
+}
+function spikeGotoPage(n){
+  var p = parseInt(n, 10);
+  if(isNaN(p)) return;
+  SPK.page = Math.min(Math.max(p - 1, 0), spikePageCount() - 1);
+  spikeRenderTable();
+}
+function spikeInit(){
+  var st = spkStore();
+  if(st){
+    try{
+      var m = st.getItem("dd.spike.mode");
+      if(m === "drop" || m === "depth") SPK.mode = m;
+      var t = st.getItem("dd.spike.thr");
+      if(t != null && isFinite(Number(t))) SPK.thr = spikeClamp(t);
+    }catch(e){}
+  }
+  spikePaintControls();
+  var apply = document.getElementById("spkApply");
+  if(apply) apply.onclick = function(){ SPK.on = true; spikeUpdate(true); };
+  var clear = document.getElementById("spkClear");
+  if(clear) clear.onclick = spikeClear;
+  [["spkModeDrop", "drop"], ["spkModeDepth", "depth"]].forEach(function(p){
+    var b = document.getElementById(p[0]);
+    if(b) b.onclick = function(){ SPK.on = true; SPK.mode = p[1]; spikeUpdate(true); };
+  });
+  var q = document.getElementById("spkQuick");
+  var bs = q && q.querySelectorAll ? q.querySelectorAll(".gbtn") : [];
+  for(var i=0;i<bs.length;i++){
+    (function(btn){
+      btn.onclick = function(){
+        SPK.on = true; SPK.thr = spikeClamp(btn.getAttribute("data-thr"));
+        spikeUpdate(true);
+      };
+    })(bs[i]);
+  }
+  var inp = document.getElementById("spkThr");
+  if(inp){
+    inp.onblur = function(){ SPK.on = true; spikeUpdate(true); };
+    inp.onkeydown = function(e){ if(e && e.key === "Enter"){ SPK.on = true; spikeUpdate(true); } };
+  }
+  var first = document.getElementById("spkFirst"); if(first) first.onclick = function(){ spikeGotoPage(1); };
+  var prev = document.getElementById("spkPrev"); if(prev) prev.onclick = function(){ spikeGotoPage(SPK.page); };
+  var next = document.getElementById("spkNext"); if(next) next.onclick = function(){ spikeGotoPage(SPK.page + 2); };
+  var last = document.getElementById("spkLast"); if(last) last.onclick = function(){ spikeGotoPage(spikePageCount()); };
+  var jump = document.getElementById("spkJumpGo"); if(jump) jump.onclick = function(){ spikeGotoPage(document.getElementById("spkJump").value); };
+  var jmp = document.getElementById("spkJump");
+  if(jmp){
+    jmp.onkeydown = function(e){ if(e && e.key === "Enter") spikeGotoPage(this.value); };
+    jmp.onchange = function(){ if(this.value) spikeGotoPage(this.value); };
+  }
+  if(window.addEventListener) window.addEventListener("resize", function(){ spikeCachePx(); });
 }
 
 var COLS = {
@@ -930,6 +1465,8 @@ function applyTable(){
     + (STATE.view==="events" ? "（波段识别：峰→谷跌幅≥10% 的独立行情段）" : "");
   renderWinBar(w);
   renderTable();
+  // ⑤ 跟随主标的与起止日自动重算；未开启时 spikeUpdate 直接返回，不影响 ①~④
+  spikeUpdate(false);
 }
 
 // ④ 上方的区间摘要：把「高点 → 从高点回撤多少 → 谷底 → 修复没有」一句话讲清
@@ -1424,6 +1961,7 @@ document.getElementById("rcSel").onchange=function(){
 if(window.__STATIC__ && typeof StaticRefresh !== "undefined" && StaticRefresh.configure){
   StaticRefresh.configure({ module: "dd", localBase: "../" });
 }
+spikeInit();
 initRefreshBtn();
 boot();
 </script>

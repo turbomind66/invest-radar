@@ -116,7 +116,7 @@ const GRAN_BTNS = ['day', 'week', 'month', 'quarter', 'year'].map(g => {
 els.granBar = mkEl('granBar');
 els.granBar._qs = { '.gbtn': GRAN_BTNS };
 
-const EXPORTER = `;global.__T = { renderChart, renderGroups, showEvt, STATE, reconHits, noHitNote, nearestEvt, applyTable, gotoPage, pageCount, setTable: function(t){TABLE=t;}, getTable: function(){return TABLE;}, getRows: function(){return ROWS;}, renderReconstruct, renderReconMany, loadReconstruct, getRECON: function(){return RECON;}, clipPct, reconSeriesOne, reconSeriesMany, unbindChart, getRAW: function(){return RC_RAW;}, getChart: function(){return CHART;}, renderSignals, winSummary, winMap, aggPeriods, periodKey, staticTable, staticSignals, COLS, setPayload: function(p){PAYLOAD=p;}, getCat: function(){return CATALOG;}, setGran: setGran, switchView: switchView, paintGran: paintGran, initRefreshBtn: initRefreshBtn, ddUpdate: ddUpdate };`;
+const EXPORTER = `;global.__T = { renderChart, renderGroups, showEvt, STATE, reconHits, noHitNote, nearestEvt, applyTable, gotoPage, pageCount, setTable: function(t){TABLE=t;}, getTable: function(){return TABLE;}, getRows: function(){return ROWS;}, renderReconstruct, renderReconMany, loadReconstruct, getRECON: function(){return RECON;}, clipPct, reconSeriesOne, reconSeriesMany, unbindChart, getRAW: function(){return RC_RAW;}, getChart: function(){return CHART;}, renderSignals, winSummary, winMap, aggPeriods, periodKey, staticTable, staticSignals, COLS, setPayload: function(p){PAYLOAD=p;}, getCat: function(){return CATALOG;}, setGran: setGran, switchView: switchView, paintGran: paintGran, initRefreshBtn: initRefreshBtn, ddUpdate: ddUpdate, rowPrev: rowPrev, rowChg: rowChg, dayGap: dayGap, prevHigh: prevHigh, spikeRowsDrop: spikeRowsDrop, spikeRowsDepth: spikeRowsDepth, spikeCompute: spikeCompute, spikeClamp: spikeClamp, spikeSummary: spikeSummary, spikeRender: spikeRender, spikeGotoPage: spikeGotoPage, spikeClear: spikeClear, spikeUpdate: spikeUpdate, spikeCachePx: spikeCachePx, getSPK: function(){return SPK;}, setEVT_PTS: function(p){EVT_PTS=p;} };`;
 eval(extractScript(HTML_TEXT) + EXPORTER);
 
 // ---------- 断言 ----------
@@ -159,8 +159,9 @@ const seriesData = [
 const events = [{ target: 'sh000300', date: '2018-01-26', title: 't', desc: 'd', side: 'crash' }];
 __T.renderChart({ series: seriesData, events });
 let opt = LAST_OPT;
-const mainNames = opt.series.filter(s => s.yAxisIndex === 0 && s.name !== '大事件').map(s => s.name);
-const ddNames = opt.series.filter(s => s.yAxisIndex === 1).map(s => s.name);
+// ⑤ 的两个标注序列（spikePts / spikeMark）不是主线也不是回撤线，按 id 排除后仍验「主线与回撤线同名」
+const mainNames = opt.series.filter(s => s.yAxisIndex === 0 && s.name !== '大事件' && !s.id).map(s => s.name);
+const ddNames = opt.series.filter(s => s.yAxisIndex === 1 && !s.id).map(s => s.name);
 ok(JSON.stringify(mainNames) === JSON.stringify(ddNames),
    '主线与回撤线同名（图例一项即可同时隐藏两条）：' + JSON.stringify(mainNames));
 ok(opt.legend.data.indexOf('沪深300') >= 0, '沪深300 在 legend.data 中');
@@ -738,6 +739,68 @@ function testStaticLocalRefresh(){
     });
   });
 }
+
+// ---- 15) ⑤ 单日回撤筛查：纯算法 + 阈值夹取 + 旧快照兜底 ----
+(function testSpike(){
+  const days = (closes, dds, extra) => closes.map((c, i) => Object.assign({
+    date: '2020-01-' + String(i + 2).padStart(2, '0'), close: c,
+    dd_pct: dds ? dds[i] : null, prev_close: null, chg_pct: null,
+  }, extra || {}));
+
+  // 1) A 模式正常命中：填平用前一交易日收盘，收复前高用事发前 250 日窗口
+  const a = __T.spikeCompute(days([100, 110, 99, 110, 115]), 'drop', 5);
+  ok(a.rows.length === 1 && a.rows[0].date === '2020-01-04',
+     'A 模式：5 天路径阈值 5% 命中 1 条（2020-01-04 的 -10%）');
+  ok(a.rows[0].fill_days === 1 && a.rows[0].rec_days === 1,
+     'A 模式：填平 1（回到前收 110）、收复前高 1（前 250 日最高 110）');
+  // 2) A 模式零命中
+  const zero = __T.spikeCompute(days([100, 100.5, 101, 101.4, 101.8]), 'drop', 5);
+  ok(zero.rows.length === 0, 'A 模式：波动都 <1% 时零命中');
+  // 3) A 模式跨档剔除（gap=20 天的假暴跌）
+  const gapped = [
+    { date: '2020-01-01', close: 100, dd_pct: null, prev_close: null, chg_pct: null },
+    { date: '2020-01-21', close: 90, dd_pct: null, prev_close: null, chg_pct: null },
+  ];
+  const gap = __T.spikeCompute(gapped, 'drop', 5);
+  ok(gap.rows.length === 0 && gap.dropped === 1,
+     'A 模式：自然日间隔 20 天算跨档，剔除且不进表');
+  // 4) A 模式未填平
+  const open = __T.spikeCompute(days([100, 110, 90, 91, 92]), 'drop', 5);
+  ok(open.rows.length === 1 && open.rows[0].fill_days === null
+     && open.rows[0].unresolved_days === 2,
+     'A 模式：一路阴跌到底 → 未填平，已历 2 个交易日');
+  // 5) B 模式分段：-1,-6,-8,-3,-7,-2 → 2 段
+  const b = __T.spikeCompute(days([100, 95, 93, 96, 92, 98], [-1, -6, -8, -3, -7, -2]), 'depth', 5);
+  ok(b.rows.length === 2 && b.bands.length === 2,
+     'B 模式：跌破→收复→再跌破→再收复 = 2 段 2 区间');
+  ok(b.rows[0].deepest === -8 && b.rows[0].rec_x_days === 2,
+     'B 模式：首段最深 -8%，收复阈值用了 2 个交易日（回到 -3% 那天）');
+  // 6) B 模式末尾未收复
+  const tail = __T.spikeCompute(days([100, 95, 93, 94], [-1, -6, -8, -7]), 'depth', 5);
+  ok(tail.rows.length === 1 && tail.rows[0].rec_x_days === null
+     && tail.bands[0].to === '2020-01-05',
+     'B 模式：末尾仍在阈值下 → 未收复，底纹铺到最后一天');
+  // 7) 阈值夹取：下限 2 / 上限 50 / 非法回落
+  __T.getSPK().thr = 7;
+  ok(__T.spikeClamp(0.5) === 2 && __T.spikeClamp(80) === 50,
+     '阈值夹取：0.5 → 2%，80 → 50%');
+  ok(__T.spikeClamp(NaN) === 7, '非法输入回落到上次有效值 7%');
+  // 8) 旧快照兜底：daily 没有 prev_close/chg_pct 时仍能算跌幅
+  const legacy = [{ date: '2020-01-02', close: 100 }, { date: '2020-01-03', close: 95 }];
+  ok(Math.abs(__T.rowChg(legacy, 1) - (-5)) < 1e-9,
+     '旧 data.json 缺新字段时 rowChg 从上一行收盘兜底算出 -5%');
+  // 额外：两个标注序列恒定存在且不进图例；图钉索引仍按 name 找对
+  __T.getSPK().on = false;
+  __T.renderChart({ series: seriesData, events });
+  const extra = LAST_OPT.series.filter(s => s.id === 'spikePts' || s.id === 'spikeMark');
+  ok(extra.length === 2 && extra[0].xAxisIndex === 0 && extra[1].xAxisIndex === 1,
+     '主图/副图各有一个固定 id 的标注序列（空数据也占坑）');
+  ok(LAST_OPT.legend.data.indexOf('单日回撤筛查') < 0
+     && LAST_OPT.legend.data.indexOf('spikeMark') < 0,
+     '标注序列不进图例（不会被单独关掉导致状态不一致）');
+  __T.getSPK().on = false; __T.getSPK().rows = []; __T.getSPK().pts = [];
+  __T.setEVT_PTS([]);
+})();
 
 function finish(){
   console.log('\n结果: ' + pass + ' 通过, ' + fail + ' 失败');
