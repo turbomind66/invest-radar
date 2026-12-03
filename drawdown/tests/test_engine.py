@@ -428,6 +428,41 @@ class TestDBAndAPI(unittest.TestCase):
         self.assertEqual(row["wpeak"], 140.0)       # 单日窗口，峰值=当日收盘
         self.assertAlmostEqual(row["wdd_pct"], 0.0, places=4)
 
+    def test_table_daily_has_prev_and_chg(self):
+        """⑤ 筛查的单日跌幅必须来自未降采样的 daily，首行无前值给 None。"""
+        rows = [("2020-01-02", 100.0), ("2020-01-03", 90.0),
+                ("2020-01-06", 95.0)]
+        db.upsert_daily("sh000001", rows, self.tmp)
+        engine.rebuild_asset("sh000001", self.tmp)
+        daily = api.table("sh000001", path=self.tmp)["daily"]
+        self.assertIsNone(daily[0]["prev_close"])
+        self.assertIsNone(daily[0]["chg_pct"])
+        self.assertEqual(daily[1]["prev_close"], 100.0)
+        self.assertAlmostEqual(daily[1]["chg_pct"], -10.0, places=4)
+        self.assertAlmostEqual(daily[2]["chg_pct"], (95.0 / 90.0 - 1) * 100, places=4)
+
+    def test_table_daily_prev_survives_window(self):
+        """设了 from 后窗口第一行仍要拿到裁剪外的前一交易日收盘。"""
+        rows = [("2020-01-02", 100.0), ("2020-01-03", 90.0),
+                ("2020-01-06", 95.0)]
+        db.upsert_daily("sh000001", rows, self.tmp)
+        engine.rebuild_asset("sh000001", self.tmp)
+        daily = api.table("sh000001", "day", "2020-01-03", path=self.tmp)["daily"]
+        self.assertEqual(len(daily), 2)
+        self.assertEqual(daily[0]["date"], "2020-01-03")
+        self.assertEqual(daily[0]["prev_close"], 100.0)
+        self.assertAlmostEqual(daily[0]["chg_pct"], -10.0, places=4)
+
+    def test_export_payload_keeps_new_fields(self):
+        """build_payload 的瘦身不得把 prev_close / chg_pct 删掉（静态站要用）。"""
+        rows = [("2020-01-02", 100.0), ("2020-01-03", 90.0)]
+        db.upsert_daily("sh000001", rows, self.tmp)
+        engine.rebuild_asset("sh000001", self.tmp)
+        p = api.build_payload(ids=["sh000001"], path=self.tmp)
+        first = p["table"]["daily"][0]
+        self.assertIn("prev_close", first)
+        self.assertIn("chg_pct", first)
+
     def test_table_granularity_actually_changes_rows(self):
         """用户报的「周期汇总每行都是一天」：粒度必须真的生效。
 

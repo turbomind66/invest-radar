@@ -227,20 +227,38 @@ def table(asset_id, gran="day", dfrom=None, dto=None, path=db.DB_PATH):
         return {"error": "unknown_asset"}
     if gran not in C.GRANULARITIES:
         gran = "day"
+    # 一次取全量，同时供三个用途：窗口口径、单日跌幅的前值映射、窗口裁剪。
+    # 前值必须来自全量日线：设了 from 时窗口第一行也要能拿到窗口外前一交易日的收盘，
+    # 否则「窗口第一天单日暴跌」永远判不出来。
+    rows_all = db.get_daily(asset_id, path)
+    prev_map = {}
+    for k in range(1, len(rows_all)):
+        prev_map[rows_all[k][0]] = rows_all[k - 1][1]
+
     metrics = db.get_metrics(asset_id, dfrom, dto, path)
     # 窗口口径：峰值从窗口第一根起算（用户选了区间，就该看到区间内的高点）。
     # 与上面 metrics 的「历史最高收盘」口径并存，两套回撤同时给前端。
-    rows = _rows_in_window(asset_id, dfrom, dto, path)
+    rows = [r for r in rows_all
+            if (not dfrom or r[0] >= dfrom) and (not dto or r[0] <= dto)]
     wmetrics, _ = engine.compute_metrics(rows)
     win_map = {m[0]: {"date": m[0], "peak": m[2], "peak_date": m[3], "dd": m[4]}
                for m in wmetrics}
-    daily = [{"date": m["date"], "close": m["close"], "peak": m["peak"],
-              "peak_date": m["peak_date"], "dd_pct": m["dd_pct"],
-              "days_since_peak": m["days_since_peak"], "state": m["state"],
-              "wpeak": win_map.get(m["date"], {}).get("peak"),
-              "wpeak_date": win_map.get(m["date"], {}).get("peak_date"),
-              "wdd_pct": win_map.get(m["date"], {}).get("dd")}
-             for m in metrics]
+    # ⑤ 单日回撤筛查派生数据：只加字段、不改既有列的顺序与取值。
+    # 绝不能用 series.line 算跌幅 —— 它经 _downsample(MAX_POINTS=6000) 降采样，
+    # 相邻两点可能隔 1~2 个交易日，会把两天跌幅当成一天，造出假暴跌。
+    daily = []
+    for m in metrics:
+        pc = prev_map.get(m["date"])
+        daily.append({
+            "date": m["date"], "close": m["close"], "peak": m["peak"],
+            "peak_date": m["peak_date"], "dd_pct": m["dd_pct"],
+            "days_since_peak": m["days_since_peak"], "state": m["state"],
+            "wpeak": win_map.get(m["date"], {}).get("peak"),
+            "wpeak_date": win_map.get(m["date"], {}).get("peak_date"),
+            "wdd_pct": win_map.get(m["date"], {}).get("dd"),
+            "prev_close": pc,
+            "chg_pct": (round((m["close"] / pc - 1.0) * 100.0, 4) if pc else None),
+        })
     # 回撤事件用「波段识别」而非 dd_events：后者锚定历史最高收盘，
     # 高点长期未收复时会把 2015/2018/2021 的大跌并进同一段（事件只有寥寥几条）。
     episodes = [{"peak_date": e["peak_date"], "peak": e["peak"],
