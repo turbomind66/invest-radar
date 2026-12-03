@@ -34,7 +34,7 @@
   .chip.on{background:#e8efff;border-color:var(--accent);color:var(--accent)}
   .chip.ready{border-left:3px solid var(--down)}
   .chip.empty{border-left:3px solid #ccc;opacity:.6}
-  /* ④ 周期区间粒度：日/周/月/季/年 分段按钮（贴在表头，点了立刻重算） */
+  /* ⑤ 周期区间粒度：日/周/月/季/年 分段按钮（贴在表头，点了立刻重算） */
   .granbar{display:inline-flex;gap:4px;flex-wrap:wrap}
   .gbtn{padding:4px 12px;font-size:12px;border-radius:8px;background:#fff;color:var(--sub);border:1px solid var(--line)}
   .gbtn:hover{border-color:var(--accent);color:var(--accent)}
@@ -64,7 +64,7 @@
   thead th{background:#f7f8fa;color:var(--sub);font-weight:600;position:sticky;top:0;cursor:pointer}
   thead th:hover{color:var(--accent)}
   .up{color:var(--up)} .down{color:var(--down)}
-  .spk-dim{opacity:.55}   /* ⑤ 跨档行：保留可见但明显置灰，避免误读为真实单日 */
+  .spk-dim{opacity:.55}   /* ③ 跨档行：保留可见但明显置灰，避免误读为真实单日 */
   .tbl-wrap{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px}
   .pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:8px;font-size:12px;color:var(--sub);flex-wrap:wrap}
   .pager .jump{display:inline-flex;align-items:center;gap:4px;color:var(--sub)}
@@ -76,7 +76,7 @@
   .evt-note b{color:var(--accent)}
   .evt-note .evt-date{color:var(--sub);font-size:12px;margin-left:8px}
   .evt-note .evt-x{float:right;cursor:pointer;color:var(--sub);font-size:14px;line-height:1;padding:0 2px}
-  /* ④ 表头上方的区间摘要条：高点 / 从高点回撤多少 / 修复情况 */
+  /* ⑤ 表头上方的区间摘要条：高点 / 从高点回撤多少 / 修复情况 */
   .winbar{background:#f2f6ff;border-left:3px solid var(--accent);border-radius:8px;
     padding:8px 12px;font-size:12px;color:var(--ink);margin-bottom:8px;line-height:1.75}
   .winbar b{color:var(--accent)}
@@ -133,45 +133,8 @@
     <div id="spikeNote" class="evt-note" style="display:none"></div>
   </div>
 
-  <div class="card">
-    <h2>③ 今日信号（客观指标，非买卖建议） <span class="muted" id="sigHint"></span></h2>
-    <div class="signals" id="signals"></div>
-  </div>
-
-  <div class="card">
-    <h2>④ 回撤明细 <span class="muted" id="tableHint"></span></h2>
-    <div class="row" style="margin-bottom:10px">
-      <button id="view-period" class="primary">周期汇总</button>
-      <button id="view-daily">日明细</button>
-      <button id="view-events">回撤事件</button>
-      <span class="muted" id="linkNote">与上方图表时间窗口联动</span>
-    </div>
-    <div class="row" style="margin:-2px 0 10px">
-      <span class="muted">周期区间</span>
-      <span class="granbar" id="granBar" role="group" aria-label="周期汇总每行覆盖的时间跨度">
-        <button type="button" class="gbtn" data-gran="day" aria-pressed="false" title="按交易日：每行一天">日</button>
-        <button type="button" class="gbtn" data-gran="week" aria-pressed="false" title="按 ISO 周：每行 5 个交易日">周</button>
-        <button type="button" class="gbtn active" data-gran="month" aria-pressed="true" title="按月：每行一个自然月">月</button>
-        <button type="button" class="gbtn" data-gran="quarter" aria-pressed="false" title="按季：每行一个季度">季</button>
-        <button type="button" class="gbtn" data-gran="year" aria-pressed="false" title="按年：每行一个自然年">年</button>
-      </span>
-      <span class="muted">所选粒度决定「区间」列跨多少天（默认按月）</span>
-    </div>
-    <div class="winbar" id="tblWin" style="display:none"></div>
-    <div class="tbl-wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
-    <div class="pager">
-      <span id="pageInfo"></span>
-      <button id="first">首页</button>
-      <button id="prev">上一页</button>
-      <label class="jump">第 <input type="number" id="pageJump" min="1" step="1"> 页</label>
-      <button id="jumpGo">跳转</button>
-      <button id="next">下一页</button>
-      <button id="last">末页</button>
-    </div>
-  </div>
-
   <div class="card" id="spikeCard">
-    <h2>⑤ 单日回撤筛查 <span class="muted" id="spikeObj"></span></h2>
+    <h2>③ 单日回撤筛查 <span class="muted" id="spikeObj"></span></h2>
 
     <div class="row" style="margin-bottom:10px;align-items:center">
       <span class="muted">口径</span>
@@ -209,6 +172,43 @@
     </div>
   </div>
 
+  <div class="card">
+    <h2>④ 今日信号（客观指标，非买卖建议） <span class="muted" id="sigHint"></span></h2>
+    <div class="signals" id="signals"></div>
+  </div>
+
+  <div class="card">
+    <h2>⑤ 回撤明细 <span class="muted" id="tableHint"></span></h2>
+    <div class="row" style="margin-bottom:10px">
+      <button id="view-period" class="primary">周期汇总</button>
+      <button id="view-daily">日明细</button>
+      <button id="view-events">回撤事件</button>
+      <span class="muted" id="linkNote">与上方图表时间窗口联动</span>
+    </div>
+    <div class="row" style="margin:-2px 0 10px">
+      <span class="muted">周期区间</span>
+      <span class="granbar" id="granBar" role="group" aria-label="周期汇总每行覆盖的时间跨度">
+        <button type="button" class="gbtn" data-gran="day" aria-pressed="false" title="按交易日：每行一天">日</button>
+        <button type="button" class="gbtn" data-gran="week" aria-pressed="false" title="按 ISO 周：每行 5 个交易日">周</button>
+        <button type="button" class="gbtn active" data-gran="month" aria-pressed="true" title="按月：每行一个自然月">月</button>
+        <button type="button" class="gbtn" data-gran="quarter" aria-pressed="false" title="按季：每行一个季度">季</button>
+        <button type="button" class="gbtn" data-gran="year" aria-pressed="false" title="按年：每行一个自然年">年</button>
+      </span>
+      <span class="muted">所选粒度决定「区间」列跨多少天（默认按月）</span>
+    </div>
+    <div class="winbar" id="tblWin" style="display:none"></div>
+    <div class="tbl-wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+    <div class="pager">
+      <span id="pageInfo"></span>
+      <button id="first">首页</button>
+      <button id="prev">上一页</button>
+      <label class="jump">第 <input type="number" id="pageJump" min="1" step="1"> 页</label>
+      <button id="jumpGo">跳转</button>
+      <button id="next">下一页</button>
+      <button id="last">末页</button>
+    </div>
+  </div>
+
   <footer class="site-foot">
     <span class="disc">仅作参考 · 不构成投资建议 · 据此操作风险自担</span>
     <span class="src">数据来自公开行情接口 · 历史起点以各标的实际上市/发布日为准</span>
@@ -233,7 +233,7 @@ var RC_RAW = null;               // 还原曲线原始数据（未裁剪），�
 var RC_HINT = null;              // 还原模式的 hint 生成函数（随窗口变化重算文字）
 var RC_T = null;                 // 还原模式缩放重算防抖定时器
 var SER_SEQ = 0, TBL_SEQ = 0;    // 走势/表格请求序号（连点 chip 时防旧响应覆盖新图）
-// ⑤ 单日回撤筛查。阈值下限 2%：1% 时上证历史命中 1519 次、图上糊成一片；
+// ③ 单日回撤筛查。阈值下限 2%：1% 时上证历史命中 1519 次、图上糊成一片；
 // 上限 50%、步长 0.5。前高窗口 250 交易日 ≈ 一年，短于 120 退化成年内小高点，
 // 长于 500 又逼近全历史高点（2007 沪指 5877 至今未破 → 整列全是「未收复」）。
 var SPIKE_MIN = 2, SPIKE_MAX = 50, SPIKE_STEP = 0.5, SPIKE_LOOKBACK = 250;
@@ -410,7 +410,7 @@ function staticTable(from, to, gran){
   var map = winMap(daily);
   daily = daily.map(function(r){
     var w = map[r.date] || {};
-    // 白名单重建：⑤ 要用的前收/涨跌必须显式透传，否则静态站新字段被静默丢掉。
+    // 白名单重建：③ 要用的前收/涨跌必须显式透传，否则静态站新字段被静默丢掉。
     return {date: r.date, close: r.close, peak: r.peak, peak_date: r.peak_date,
             dd_pct: r.dd_pct, days_since_peak: r.days_since_peak, state: r.state,
             prev_close: r.prev_close, chg_pct: r.chg_pct,
@@ -577,7 +577,7 @@ function unbindChart(){
   }
   ZR_CLICK = null; ZR_MOVE = null; ZR_LAST = "";
   EVT_PTS = []; EVT_SI = -1;
-  // 只清像素缓存：切还原模式后切回来，⑤ 的 rows/命中结果不该消失（与视口无关）。
+  // 只清像素缓存：切还原模式后切回来，③ 的 rows/命中结果不该消失（与视口无关）。
   SPK.px = [];
   if(NORM_T){ clearTimeout(NORM_T); NORM_T = null; }
   if(RC_T){ clearTimeout(RC_T); RC_T = null; }
@@ -801,15 +801,21 @@ function buildLines(s, fromStr){
   var _evtSi = main.length - 1;
   evtPoints.forEach(function(p){ p.si = _evtSi; });
 
-  // ⑤ 的两个序列无条件追加：ECharts 合并更新要求 series 数量恒定，空数据也占坑。
+  // ③ 的两个序列无条件追加：ECharts 合并更新要求 series 数量恒定，空数据也占坑。
   // 只在 TABLE 已切到主标的时才带点，避免切 chip 瞬间把上一只的标注画到新线上。
   var spikePoints = [];
   if(SPK.on && TABLE && TABLE.id === STATE.ids[0] && SPK.pts.length){
+    // 关键：必须复用本次 buildLines 算出的 base（缩放后=窗口首点），
+    // 不能沿用 spikeToPoints 里按全历史首点算的 value，否则叠加模式下标注会脱离曲线。
+    var sbase = bases[STATE.ids[0]];
+    if(sbase == null && baseArr.length) sbase = baseArr[0];
     spikePoints = SPK.pts.map(function(p){
-      return {value:p.value, name:p.name, spk:p.spk, spkMode:p.spkMode,
+      var v = spikeValue(p, sbase, single);
+      if(!v) return null;
+      return {value:v, name:p.name, spk:p.spk, spkMode:p.spkMode,
               kind:"spike", symbol:"circle", symbolSize:8,
               itemStyle:{color:SPIKE_COLOR}, z:11};
-    });
+    }).filter(Boolean);
   }
   main.push({id:"spikePts", name:"单日回撤筛查", type:"scatter", data:spikePoints,
     xAxisIndex:0, yAxisIndex:0, z:11, silent:true, label:{show:false},
@@ -852,7 +858,7 @@ function renderChart(s){
   var b = buildLines(s, null);
   META = {n:b.n, raw:b.rawMap, bases:b.baseArr, single:b.single};
   EVT_PTS = b.evtPoints.concat(b.spikePoints);
-  // 按 name 找，而不是按「main 最后一个」：⑤ 会在大事件之后追加标注 series，
+  // 按 name 找，而不是按「main 最后一个」：③ 会在大事件之后追加标注 series，
   // 用位置推导会让所有事件图钉的系列索引指错（集体点不动）。
   EVT_SI = b.main.findIndex(function(s){ return s.name === "大事件"; });
   var total = s.series.reduce(function(a,x){return a+(x.points||0)},0);
@@ -959,7 +965,7 @@ function nearestEvt(x, y){
   return (best2 && bd2 <= 16) ? best2 : null;
 }
 
-// ---------- ⑤ 单日回撤筛查：纯函数算法 + 图表/表格渲染 ----------
+// ---------- ③ 单日回撤筛查：纯函数算法 + 图表/表格渲染 ----------
 // 全部只吃 TABLE.daily（未降采样的逐交易日数据）。series.line 经 MAX_POINTS 降采样，
 // 相邻两点可能隔 1~2 个交易日，用它算跌幅会造出 -15% 这种假信号。
 function rowPrev(daily, i){
@@ -1124,37 +1130,54 @@ function spikeMarkOption(){
     }), itemStyle:{color:"rgba(186,117,23,0.08)"}}
   };
 }
-// 图上标注点：A 用事件日收盘，B 用跌破日收盘；叠加模式下换算成与主图一致的累计涨跌%
-function spikeToPoints(daily, mode){
-  var out = [], single = (SERIES && (SERIES.series || []).length === 1);
-  var base = null;
-  if(!single && SERIES){
-    var line = (SERIES.series || []).find(function(x){ return x.id === STATE.ids[0]; });
-    if(line){
-      for(var k = 0; k < line.line.length; k++){
-        if(line.line[k][1] != null){ base = line.line[k][1]; break; }
-      }
-    }
+// 主图基准：与 buildLines(s, fromStr) 完全同规则 —— 缩放后取窗口首点，否则取全量首点。
+// 标注点只有和曲线用同一个 base 才会「跟着线走」，否则叠加模式一缩放就上下漂移。
+function spikeBase(){
+  if(!SERIES || !STATE.ids.length) return null;
+  var line = (SERIES.series || []).find(function(x){ return x.id === STATE.ids[0]; });
+  if(!line) return null;
+  for(var k = 0; k < line.line.length; k++){
+    var p = line.line[k];
+    if(p[1] == null) continue;
+    if(STATE.dfrom && String(p[0]) < STATE.dfrom) continue;
+    return p[1];
   }
+  return null;
+}
+function spikeSingle(){
+  return !!(SERIES && (SERIES.series || []).length === 1);
+}
+function spikeValue(p, base, single){
+  if(!p || !p.date || !(p.close > 0)) return null;
+  var y = single ? p.close : (base ? +(((p.close / base) - 1) * 100).toFixed(4) : null);
+  return y == null ? null : [p.date, y];
+}
+// 图上标注点只存「日期 + 原始收盘」，投影到 y 轴 value 在绘制时按当前窗口基准现算。
+function spikeToPoints(daily, mode){
+  var out = [];
   (SPK.rows || []).forEach(function(r){
     var d = mode === "drop" ? r.date : r.break_date;
     var c = mode === "drop" ? r.close : r.break_close;
     if(!d || !(c > 0)) return;
-    var y = single ? c : (base ? +(((c / base) - 1) * 100).toFixed(4) : null);
-    if(y == null) return;
-    out.push({value:[d, y], name:(mode === "drop" ? "单日 " + pct(r.chg) : "跌破 " + pct(r.break_dd)),
+    out.push({date:d, close:c,
+              name:(mode === "drop" ? "单日 " + pct(r.chg) : "跌破 " + pct(r.break_dd)),
               evDate:d, kind:"spike", spkMode:mode, spk:r});
   });
   return out;
+}
+function spikeRefreshValues(){
+  var base = spikeBase(), single = spikeSingle();
+  SPK.pts.forEach(function(p){ p.value = spikeValue(p, base, single); });
 }
 function spikeDraw(){
   // 还原模式共用同一个 ECharts 实例，往里按 id setOption 会凭空多出标注 series
   if(!CHART || STATE.fx) return;
   var mk = spikeMarkOption();
   var pts = SPK.on ? SPK.pts : [];
+  spikeRefreshValues();          // 缩放后窗口基准变了，投影必须现算
   // 按 id 合并：不重绘整图，保住当前缩放窗口与图例开关
   CHART.setOption({series:[
-    {id:"spikePts", data:pts.map(function(p){
+    {id:"spikePts", data:pts.filter(function(p){ return p.value; }).map(function(p){
       return {value:p.value, name:p.name, spk:p.spk, spkMode:p.spkMode,
               kind:"spike", evDate:p.evDate, symbol:"circle", symbolSize:8,
               itemStyle:{color:SPIKE_COLOR}, z:11};
@@ -1465,11 +1488,11 @@ function applyTable(){
     + (STATE.view==="events" ? "（波段识别：峰→谷跌幅≥10% 的独立行情段）" : "");
   renderWinBar(w);
   renderTable();
-  // ⑤ 跟随主标的与起止日自动重算；未开启时 spikeUpdate 直接返回，不影响 ①~④
+  // ③ 跟随主标的与起止日自动重算；未开启时 spikeUpdate 直接返回，不影响 ①②④⑤
   spikeUpdate(false);
 }
 
-// ④ 上方的区间摘要：把「高点 → 从高点回撤多少 → 谷底 → 修复没有」一句话讲清
+// ⑤ 上方的区间摘要：把「高点 → 从高点回撤多少 → 谷底 → 修复没有」一句话讲清
 function renderWinBar(w){
   var bar = document.getElementById("tblWin");
   if(!bar) return;
@@ -1883,9 +1906,9 @@ document.getElementById("reset").onclick=function(){
   document.getElementById("dfrom").value=document.getElementById("dto").value="";
   refreshAll();
 };
-// ④「周期汇总」的区间粒度：日 / 周 / 月 / 季 / 年。
+// ⑤「周期汇总」的区间粒度：日 / 周 / 月 / 季 / 年。
 // 原先放在①里的 <select id=gran> 离表格太远，且切换后如果停在「日明细」视图完全看不出
-// 变化，容易被当成日期算错。改成贴在④表头的分段按钮：点一下即重算，并自动切到周期汇总。
+// 变化，容易被当成日期算错。改成贴在⑤表头的分段按钮：点一下即重算，并自动切到周期汇总。
 function paintView(){
   ["period","daily","events"].forEach(function(x){
     var el=document.getElementById("view-"+x);

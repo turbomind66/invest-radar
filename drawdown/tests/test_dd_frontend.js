@@ -107,7 +107,7 @@ global.fetch = async () => ({
   ok: true, json: async () => ({ series: { series: [], events: [] }, signals: [], table: {} }),
 });
 
-// ④「周期区间」分段按钮（日/周/月/季/年）：initGran 会在脚本加载时绑定点击并按 STATE.gran 打 active
+// ⑤「周期区间」分段按钮（日/周/月/季/年）：initGran 会在脚本加载时绑定点击并按 STATE.gran 打 active
 const GRAN_BTNS = ['day', 'week', 'month', 'quarter', 'year'].map(g => {
   const b = mkEl('gbtn_' + g);
   b._attrs['data-gran'] = g;
@@ -116,7 +116,7 @@ const GRAN_BTNS = ['day', 'week', 'month', 'quarter', 'year'].map(g => {
 els.granBar = mkEl('granBar');
 els.granBar._qs = { '.gbtn': GRAN_BTNS };
 
-const EXPORTER = `;global.__T = { renderChart, renderGroups, showEvt, STATE, reconHits, noHitNote, nearestEvt, applyTable, gotoPage, pageCount, setTable: function(t){TABLE=t;}, getTable: function(){return TABLE;}, getRows: function(){return ROWS;}, renderReconstruct, renderReconMany, loadReconstruct, getRECON: function(){return RECON;}, clipPct, reconSeriesOne, reconSeriesMany, unbindChart, getRAW: function(){return RC_RAW;}, getChart: function(){return CHART;}, renderSignals, winSummary, winMap, aggPeriods, periodKey, staticTable, staticSignals, COLS, setPayload: function(p){PAYLOAD=p;}, getCat: function(){return CATALOG;}, setGran: setGran, switchView: switchView, paintGran: paintGran, initRefreshBtn: initRefreshBtn, ddUpdate: ddUpdate, rowPrev: rowPrev, rowChg: rowChg, dayGap: dayGap, prevHigh: prevHigh, spikeRowsDrop: spikeRowsDrop, spikeRowsDepth: spikeRowsDepth, spikeCompute: spikeCompute, spikeClamp: spikeClamp, spikeSummary: spikeSummary, spikeRender: spikeRender, spikeGotoPage: spikeGotoPage, spikeClear: spikeClear, spikeUpdate: spikeUpdate, spikeCachePx: spikeCachePx, getSPK: function(){return SPK;}, setEVT_PTS: function(p){EVT_PTS=p;} };`;
+const EXPORTER = `;global.__T = { renderChart, renderGroups, showEvt, STATE, reconHits, noHitNote, nearestEvt, applyTable, gotoPage, pageCount, setTable: function(t){TABLE=t;}, getTable: function(){return TABLE;}, getRows: function(){return ROWS;}, renderReconstruct, renderReconMany, loadReconstruct, getRECON: function(){return RECON;}, clipPct, reconSeriesOne, reconSeriesMany, unbindChart, getRAW: function(){return RC_RAW;}, getChart: function(){return CHART;}, renderSignals, winSummary, winMap, aggPeriods, periodKey, staticTable, staticSignals, COLS, setPayload: function(p){PAYLOAD=p;}, getCat: function(){return CATALOG;}, setGran: setGran, switchView: switchView, paintGran: paintGran, initRefreshBtn: initRefreshBtn, ddUpdate: ddUpdate, rowPrev: rowPrev, rowChg: rowChg, dayGap: dayGap, prevHigh: prevHigh, spikeRowsDrop: spikeRowsDrop, spikeRowsDepth: spikeRowsDepth, spikeCompute: spikeCompute, spikeClamp: spikeClamp, spikeSummary: spikeSummary, spikeRender: spikeRender, spikeGotoPage: spikeGotoPage, spikeClear: spikeClear, spikeUpdate: spikeUpdate, spikeCachePx: spikeCachePx, getSPK: function(){return SPK;}, setEVT_PTS: function(p){EVT_PTS=p;}, setSeries: function(s){SERIES=s;} };`;
 eval(extractScript(HTML_TEXT) + EXPORTER);
 
 // ---------- 断言 ----------
@@ -159,7 +159,7 @@ const seriesData = [
 const events = [{ target: 'sh000300', date: '2018-01-26', title: 't', desc: 'd', side: 'crash' }];
 __T.renderChart({ series: seriesData, events });
 let opt = LAST_OPT;
-// ⑤ 的两个标注序列（spikePts / spikeMark）不是主线也不是回撤线，按 id 排除后仍验「主线与回撤线同名」
+// ③ 的两个标注序列（spikePts / spikeMark）不是主线也不是回撤线，按 id 排除后仍验「主线与回撤线同名」
 const mainNames = opt.series.filter(s => s.yAxisIndex === 0 && s.name !== '大事件' && !s.id).map(s => s.name);
 const ddNames = opt.series.filter(s => s.yAxisIndex === 1 && !s.id).map(s => s.name);
 ok(JSON.stringify(mainNames) === JSON.stringify(ddNames),
@@ -441,7 +441,7 @@ ok(manyRes.length === 2 && manyRes.every(s => s.data[0][1] === 0),
 ok(__T.getRAW() && __T.getRAW().mode === 'many', '叠加还原缓存了原始曲线供缩放重算');
 
 // ---- 区间口径（所选起止日）----
-// ④「周期汇总」的区间粒度：日 / 周 / 月 / 季 / 年（贴在表头的分段按钮，不再是①里的下拉）
+// ⑤「周期汇总」的区间粒度：日 / 周 / 月 / 季 / 年（贴在表头的分段按钮，不再是①里的下拉）
 (function testGran(){
   ok(GRAN_BTNS.length === 5, '周期区间提供 日/周/月/季/年 五个粒度');
   ok(GRAN_BTNS.find(b => b.getAttribute('data-gran') === 'month').classList.contains('active'),
@@ -740,7 +740,7 @@ function testStaticLocalRefresh(){
   });
 }
 
-// ---- 15) ⑤ 单日回撤筛查：纯算法 + 阈值夹取 + 旧快照兜底 ----
+// ---- 15) ③ 单日回撤筛查：纯算法 + 阈值夹取 + 旧快照兜底 ----
 (function testSpike(){
   const days = (closes, dds, extra) => closes.map((c, i) => Object.assign({
     date: '2020-01-' + String(i + 2).padStart(2, '0'), close: c,
@@ -800,6 +800,49 @@ function testStaticLocalRefresh(){
      '标注序列不进图例（不会被单独关掉导致状态不一致）');
   __T.getSPK().on = false; __T.getSPK().rows = []; __T.getSPK().pts = [];
   __T.setEVT_PTS([]);
+})();
+
+// ---- 16) 缩放后标注点必须跟着曲线重投影（叠加模式共用窗口首点基准）----
+(function testSpikeZoom(){
+  const ids = ['sh000300', 'sh000001'];
+  const zSeries = [
+    { id: 'sh000300', name: '沪深300',
+      line: [['2020-01-02', 4000], ['2020-01-03', 4381.3], ['2020-01-06', 4100]],
+      dd: [['2020-01-02', 0], ['2020-01-03', 0], ['2020-01-06', -10]], points: 3 },
+    { id: 'sh000001', name: '上证指数',
+      line: [['2020-01-02', 3100], ['2020-01-03', 3200], ['2020-01-06', 3000]],
+      dd: [['2020-01-02', 0], ['2020-01-03', 0], ['2020-01-06', -6]], points: 3 },
+  ];
+  __T.STATE.ids = ids;
+  __T.STATE.dfrom = ''; __T.STATE.dto = ''; __T.STATE.fx = false;
+  __T.setSeries({ series: zSeries, events: [] });
+  __T.setTable({ id: 'sh000300', name: '沪深300', gran: 'day', window: null, daily: [
+    { date: '2020-01-02', close: 4000, prev_close: null, chg_pct: null, dd_pct: 0 },
+    { date: '2020-01-03', close: 4381.3, prev_close: 4000, chg_pct: 9.53, dd_pct: 0 },
+    { date: '2020-01-06', close: 4100, prev_close: 4381.3, chg_pct: -6.4213, dd_pct: -10 },
+  ] });
+  __T.getSPK().on = true; __T.getSPK().mode = 'drop'; __T.getSPK().thr = 5;
+  document.getElementById('spkThr').value = '5';
+  __T.renderChart({ series: zSeries, events: [] });
+  __T.spikeUpdate(false);
+  const pt0 = LAST_OPT.series.find(s => s.id === 'spikePts').data[0].value;
+  ok(Math.abs(pt0[1] - 2.5) < 1e-3,
+     '缩放前标注点 y 按全量首点 4000 投影：' + pt0[1]);
+
+  // 模拟拖滑块到 2020-01-03：曲线以 4381.3 重新归零，标注必须同步换成 -6.42%
+  __T.STATE.dfrom = '2020-01-03';
+  LAST_OPT.dataZoom = [{ startValue: new Date(2020, 0, 3).getTime(),
+                         endValue: new Date(2020, 0, 6).getTime() }];
+  const realST = global.setTimeout;
+  global.setTimeout = (fn) => { fn(); return 0; };
+  try { charts.chart._h.datazoom(); } finally { global.setTimeout = realST; }
+  const zPt = LAST_OPT.series.find(s => s.id === 'spikePts').data[0].value;
+  ok(Math.abs(zPt[1] - ((4100 / 4381.3 - 1) * 100)) < 1e-3,
+     '缩放后标注点跟着曲线换成窗口首点基准：' + zPt[1] + '%（不再是 2.5%）');
+  ok(__T.getSPK().px.length > 0 && __T.getSPK().px.every(c => isFinite(c.x) && isFinite(c.y)),
+     '缩放后像素缓存同步重算（命中测试不用旧坐标）');
+  __T.getSPK().on = false; __T.getSPK().rows = []; __T.getSPK().pts = [];
+  __T.STATE.dfrom = ''; __T.STATE.ids = ['sh000300', 'sh000001'];
 })();
 
 function finish(){

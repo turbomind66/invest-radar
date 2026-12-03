@@ -429,7 +429,7 @@ class TestDBAndAPI(unittest.TestCase):
         self.assertAlmostEqual(row["wdd_pct"], 0.0, places=4)
 
     def test_table_daily_has_prev_and_chg(self):
-        """⑤ 筛查的单日跌幅必须来自未降采样的 daily，首行无前值给 None。"""
+        """③ 筛查的单日跌幅必须来自未降采样的 daily，首行无前值给 None。"""
         rows = [("2020-01-02", 100.0), ("2020-01-03", 90.0),
                 ("2020-01-06", 95.0)]
         db.upsert_daily("sh000001", rows, self.tmp)
