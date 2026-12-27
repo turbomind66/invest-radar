@@ -63,3 +63,14 @@ jobs:
           fi
           git commit -m "data: 盘中逐笔大单采样 ${BJTIME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: 唤醒 WorkBuddy 沙箱
+        # 盘中每 30 分钟随采样一并 GET 一次线上 URL（带 sharecode），
+        # 让沙箱在交易时段保持活跃，auto_refresh.loop() 才能持续采到
+        # 分时与东财滚动窗口里的逐笔大单。失败不阻断采样提交。
+        if: always()
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 30 \
+            "https://invest-radar-64482.app.workbuddy.host/api/status?sharecode=YIPYQI4RL5" \
+            -o /dev/null

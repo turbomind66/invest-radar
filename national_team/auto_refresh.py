@@ -100,6 +100,7 @@ STATE = {
     "started_at": "",
     "phase": "",          # bootstrap / idle
     "last_seed": "",      # 最近一次种子恢复摘要
+    "last_remote": "",    # 最近一次在线公开快照补缺摘要（方案 C）
     "last_sync": "",      # 最近一次当日全量摘要
     "last_sample": "",    # 最近一次盘中采样摘要
     "last_dd": "",        # 最近一次回撤全景增量更新摘要（单应用形态专属）
@@ -146,6 +147,28 @@ def _recent_trading_days(n: int, end=None) -> list:
     return sorted(out)
 
 
+def _stale(dates, tol_days=3):
+    """库里最新日期是否明显落后于最近交易日（按自然日容忍 tol_days 天）。
+
+    为什么必须按「最新日期」而不是「已有天数」判定：
+      WorkBuddy 沙箱按需唤醒，休眠期间 loop() 不跑，收盘后全量同步会整天漏掉。
+      若守卫只看天数（如 ≥100 天就跳过回补），休眠几周后重启仍会直接跳过，
+      页面就永远停在休眠前的那一天（2026-12-27 实测停在 12-01，缺 20+ 天）。
+      tol_days=3 容忍「周五数据 → 周一开盘前」这类正常间隔，不误触发回补。
+    """
+    if not dates:
+        return True
+    ref_days = _recent_trading_days(1)
+    if not ref_days:
+        return False
+    try:
+        ref = datetime.date.fromisoformat(ref_days[-1])
+        last = datetime.date.fromisoformat(dates[-1])
+    except (ValueError, TypeError):
+        return True
+    return (ref - last).days > tol_days
+
+
 def _restore_seed():
     """从内置 docs/data.json 按日期增量恢复历史（本地文件，无需联网）。"""
     try:
@@ -164,18 +187,73 @@ def _restore_seed():
         return None
 
 
+def _restore_remote_snapshot():
+    """从 GitHub Pages 公开快照按日期补缺（方案 C：数据与沙箱生命周期解耦）。
+
+    为什么需要：
+      WorkBuddy 沙箱休眠期间，Actions 仍在 06:00/17:00 及盘中把最新数据写进
+      docs/data.json；但部署包里的 docs/data.json 随代码发版冻结，唤醒后若只靠
+      内置种子，就得重压上游回补 121 天（实测 ~205s），且东财直连失败时仍会缺数。
+
+    做法：
+      只在「在线快照最新日期 > 库内最新日期」时，把快照落到临时文件并交给
+      staticsite.restore_missing_from_days_file() 按日期补缺——该函数只补库里
+      完全缺失的日期，新闻按标题去重合并，逐笔主键去重，绝不覆盖已有真实值。
+      补缺后库内不再落后，_sync_shares / _backfill_secondary 的 _stale() 守卫
+      即自动跳过，秒级追平；若快照也旧或网络异常，静默降级回原有上游回补路径。
+    """
+    try:
+        import json
+        import tempfile
+        import staticsite
+
+        url = (os.environ.get("NT_REMOTE_SNAPSHOT_URL")
+               or fetcher.NT_NEWS_FALLBACK_URL)
+        snap = fetcher._get_snapshot(url)
+        if not snap or not isinstance(snap, dict):
+            return None
+        remote_date = snap.get("latest_date") or ""
+        have = set(db.get_dates())
+        last = max(have) if have else ""
+        if not remote_date or remote_date <= last:
+            _log("在线快照未比库内更新（%s <= %s），跳过补缺" % (remote_date, last))
+            return None
+        fd, tmp = tempfile.mkstemp(prefix="nt_snapshot_", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(snap, f)
+            res = staticsite.restore_missing_from_days_file(days_file=tmp)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        summary = ("%s：明细 %d 天 / 份额 %d 天 / 新闻 %d 天 / 逐笔 %d 天"
+                   % (remote_date, res["days"], res["shares"],
+                      res["news"], res["ticks"]))
+        if any(res.values()):
+            _log("公开快照补缺：%s" % summary)
+        _state(last_remote=summary, last_error="")
+        return res
+    except Exception as e:  # noqa: BLE001
+        _log_exc("公开快照补缺", e)
+        return None
+
+
 def _sync_shares():
     """份额全量回补：趋势图的一级净申购线与日期下拉需要长区间份额。
 
     只有库里份额天数不足 MIN_SHARE_DAYS 时才跑（避免每次重启都重压上游）。
     """
-    have = len(db.get_share_dates())
-    if have >= MIN_SHARE_DAYS:
-        _log("份额已有 %d 天，跳过全量回补" % have)
+    sdates = db.get_share_dates()
+    have = len(sdates)
+    if have >= MIN_SHARE_DAYS and not _stale(sdates):
+        _log("份额已有 %d 天（最新 %s），跳过全量回补" % (have, sdates[-1]))
         return have
     try:
         sdays, hit, n = fetcher.sync_shares(days=SHARE_SPAN)
-        _log("份额回补：%d 个交易日 / %d 只基金 / %d 行" % (sdays, hit, n))
+        _log("份额回补（%s）：%d 个交易日 / %d 只基金 / %d 行"
+             % ("落后追平" if have >= MIN_SHARE_DAYS else "天数不足", sdays, hit, n))
         return sdays
     except Exception as e:  # noqa: BLE001
         _log_exc("份额回补", e)
@@ -187,17 +265,19 @@ def _backfill_secondary():
 
     库里已有足够天数则跳过——种子恢复已经补过 90 天，不必每次重启都重压上游。
     """
-    have = len(db.get_dates())
-    if have >= MIN_ETF_DAYS:
-        _log("二级明细已有 %d 天，跳过历史回补" % have)
+    edates = db.get_dates()
+    have = len(edates)
+    if have >= MIN_ETF_DAYS and not _stale(edates):
+        _log("二级明细已有 %d 天（最新 %s），跳过历史回补" % (have, edates[-1]))
         return 0
     try:
         dates = _recent_trading_days(BACKFILL_SPAN)
         if not dates:
             return 0
         res = fetcher.backfill_range(dates)
-        _log("二级回补：%d 天 / %d 行（无资金流 %d 天）"
-             % (res.get("days", 0), res.get("rows", 0), len(res.get("no_flow") or [])))
+        _log("二级回补（%s）：%d 天 / %d 行（无资金流 %d 天）"
+             % ("落后追平" if have >= MIN_ETF_DAYS else "天数不足",
+                res.get("days", 0), res.get("rows", 0), len(res.get("no_flow") or [])))
         return res.get("rows", 0)
     except Exception as e:  # noqa: BLE001
         _log_exc("二级回补", e)
@@ -305,6 +385,7 @@ def bootstrap():
     t0 = time.time()
     with _WORK_LOCK:
         _restore_seed()
+        _restore_remote_snapshot()
         _sync_shares()
         _backfill_secondary()
         _fetch_today()

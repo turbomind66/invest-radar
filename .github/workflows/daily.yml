@@ -91,3 +91,16 @@ jobs:
           fi
           git commit -m "data: 更新 ${BJDATE} 汪汪队 + QDII + 回撤全景快照"
           git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: 唤醒 WorkBuddy 沙箱
+        # WorkBuddy 托管应用按需唤醒、空闲回收：沙箱休眠期间进程内
+        # auto_refresh.loop() 不运行，收盘后全量同步会整天漏掉。
+        # 数据快照更新后主动 GET 一次线上 URL（带 sharecode）拉起沙箱，
+        # 唤醒后 bootstrap() 会先从公开快照按日期补缺、再追平当日数据。
+        # if: always() 保证抓取失败也唤醒（用已有快照补缺）；失败不阻断数据提交。
+        if: always()
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 30 \
+            "https://invest-radar-64482.app.workbuddy.host/api/status?sharecode=YIPYQI4RL5" \
+            -o /dev/null

@@ -18,6 +18,7 @@ import os
 import sys
 import time
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # national_team/
 if ROOT not in sys.path:
@@ -174,6 +175,120 @@ class TestAutoRefreshGating(unittest.TestCase):
         self.assertEqual(created[0], "_seed_dd", "必须先起 dd 种子恢复线程")
         self.assertIn("_boot", created)
         self.assertIn("loop", created)
+
+
+class TestStaleGuard(unittest.TestCase):
+    """沙箱休眠后数据落后时，必须自动追平，不能被「天数够多」守卫挡住。
+
+    回归：2026-12-27 WorkBuddy 线上库停在 12-01（缺 20+ 交易日），
+    但 bootstrap 里「二级明细已有 122 天 / 份额已有 368 天」直接跳过回补，
+    周日又抓不到当日行情 → 页面长期停在旧日期。
+    """
+
+    def setUp(self):
+        self._patch = unittest.mock.patch.object(
+            auto_refresh, "_recent_trading_days", return_value=["2026-12-25"])
+        self._patch.start()
+
+    def tearDown(self):
+        self._patch.stop()
+
+    def test_stale_by_latest_date(self):
+        self.assertTrue(auto_refresh._stale([]))
+        self.assertTrue(auto_refresh._stale(["2026-12-01"]))
+        self.assertTrue(auto_refresh._stale(["2026-12-21"]))   # 落后 4 天
+        self.assertFalse(auto_refresh._stale(["2026-12-23"]))  # 落后 2 天，容差内
+        self.assertFalse(auto_refresh._stale(["2026-12-25"]))
+
+    def test_secondary_backfill_runs_when_days_enough_but_stale(self):
+        from unittest import mock
+        dates = ["2026-06-%02d" % d for d in range(1, 29)] + ["2026-12-01"]
+        with mock.patch.object(auto_refresh.db, "get_dates", return_value=dates), \
+             mock.patch.object(auto_refresh.fetcher, "backfill_range",
+                               return_value={"days": 2, "rows": 34, "no_flow": []}) as bf:
+            n = auto_refresh._backfill_secondary()
+        self.assertEqual(n, 34)
+        bf.assert_called_once()
+
+    def test_secondary_backfill_skipped_when_fresh(self):
+        from unittest import mock
+        with mock.patch.object(auto_refresh.db, "get_dates",
+                               return_value=["2026-12-25"] * 120), \
+             mock.patch.object(auto_refresh.fetcher, "backfill_range") as bf:
+            self.assertEqual(auto_refresh._backfill_secondary(), 0)
+        bf.assert_not_called()
+
+    def test_shares_sync_runs_when_days_enough_but_stale(self):
+        from unittest import mock
+        sdates = ["2026-06-%02d" % d for d in range(1, 29)] + ["2026-12-01"]
+        with mock.patch.object(auto_refresh.db, "get_share_dates", return_value=sdates), \
+             mock.patch.object(auto_refresh.fetcher, "sync_shares",
+                               return_value=(20, 14, 280)) as sf:
+            n = auto_refresh._sync_shares()
+        self.assertEqual(n, 20)
+        sf.assert_called_once()
+
+    def test_shares_sync_skipped_when_fresh(self):
+        from unittest import mock
+        with mock.patch.object(auto_refresh.db, "get_share_dates",
+                               return_value=["2026-12-25"] * 368), \
+             mock.patch.object(auto_refresh.fetcher, "sync_shares") as sf:
+            self.assertEqual(auto_refresh._sync_shares(), 368)
+        sf.assert_not_called()
+
+
+class TestRemoteSnapshotRestore(unittest.TestCase):
+    """方案 C：唤醒时从在线公开快照按日期补缺，不覆盖库内已有真实值。"""
+
+    def setUp(self):
+        self._saved_url = os.environ.get("NT_REMOTE_SNAPSHOT_URL")
+        os.environ.pop("NT_REMOTE_SNAPSHOT_URL", None)
+
+    def tearDown(self):
+        if self._saved_url is None:
+            os.environ.pop("NT_REMOTE_SNAPSHOT_URL", None)
+        else:
+            os.environ["NT_REMOTE_SNAPSHOT_URL"] = self._saved_url
+
+    def test_restore_when_remote_newer(self):
+        from unittest import mock
+        import types
+        fake = types.SimpleNamespace(
+            restore_missing_from_days_file=mock.Mock(
+                return_value={"days": 12, "shares": 12, "news": 5, "ticks": 3}))
+        snap = {"latest_date": "2026-12-26"}
+        with mock.patch.object(auto_refresh.fetcher, "_get_snapshot",
+                               return_value=snap) as gs, \
+             mock.patch.object(auto_refresh.db, "get_dates",
+                               return_value=["2026-12-01"] * 100), \
+             mock.patch.dict(sys.modules, {"staticsite": fake}):
+            res = auto_refresh._restore_remote_snapshot()
+        self.assertEqual(res["days"], 12)
+        gs.assert_called_once_with(auto_refresh.fetcher.NT_NEWS_FALLBACK_URL)
+        _, kw = fake.restore_missing_from_days_file.call_args
+        self.assertIn("days_file", kw)
+        self.assertFalse(os.path.exists(kw["days_file"]))  # 临时文件已清理
+        self.assertIn("2026-12-26", auto_refresh.STATE["last_remote"])
+
+    def test_skip_when_remote_not_newer(self):
+        from unittest import mock
+        import types
+        fake = types.SimpleNamespace(
+            restore_missing_from_days_file=mock.Mock())
+        snap = {"latest_date": "2026-12-25"}
+        with mock.patch.object(auto_refresh.fetcher, "_get_snapshot",
+                               return_value=snap), \
+             mock.patch.object(auto_refresh.db, "get_dates",
+                               return_value=["2026-12-25"] * 100), \
+             mock.patch.dict(sys.modules, {"staticsite": fake}):
+            self.assertIsNone(auto_refresh._restore_remote_snapshot())
+        fake.restore_missing_from_days_file.assert_not_called()
+
+    def test_network_error_is_silent(self):
+        from unittest import mock
+        with mock.patch.object(auto_refresh.fetcher, "_get_snapshot",
+                               side_effect=RuntimeError("offline")):
+            self.assertIsNone(auto_refresh._restore_remote_snapshot())
 
 
 if __name__ == "__main__":
