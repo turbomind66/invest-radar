@@ -217,6 +217,7 @@ def _restore_remote_snapshot():
         last = max(have) if have else ""
         if not remote_date or remote_date <= last:
             _log("在线快照未比库内更新（%s <= %s），跳过补缺" % (remote_date, last))
+            _state(last_remote="在线快照 %s（库内 %s，无需补缺）" % (remote_date, last))
             return None
         fd, tmp = tempfile.mkstemp(prefix="nt_snapshot_", suffix=".json")
         try:

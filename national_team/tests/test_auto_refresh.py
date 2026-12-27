@@ -283,6 +283,7 @@ class TestRemoteSnapshotRestore(unittest.TestCase):
              mock.patch.dict(sys.modules, {"staticsite": fake}):
             self.assertIsNone(auto_refresh._restore_remote_snapshot())
         fake.restore_missing_from_days_file.assert_not_called()
+        self.assertIn("2026-12-25", auto_refresh.STATE["last_remote"])
 
     def test_network_error_is_silent(self):
         from unittest import mock
